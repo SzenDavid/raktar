@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raktár</title>
+<style>
+  :root {
+    --bg: #0f1218; --card: #171c26; --card2: #1d2431; --line: #2a3345;
+    --text: #e8ecf4; --muted: #8a94a8; --accent: #6ee7b7; --accent2: #60a5fa;
+    --up: #f87171; --down: #34d399; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(1200px 600px at 10% -10%, #1b2440 0%, transparent 60%), var(--bg);
+    color: var(--text); min-height: 100vh;
+  }
+  header {
+    position: sticky; top: 0; z-index: 5; backdrop-filter: blur(10px);
+    background: rgba(15,18,24,.75); border-bottom: 1px solid var(--line);
+    padding: 14px 18px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }
+  .search { flex: 1; min-width: 160px; }
+  input, textarea, select {
+    background: var(--card2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 12px; font: inherit; outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--accent2); }
+  .search input { width: 100%; }
+  button {
+    background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #06121a;
+    border: 0; border-radius: 12px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button.ghost { background: var(--card2); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+  button.small { padding: 6px 10px; font-size: 13px; border-radius: 10px; }
+  main { padding: 18px; max-width: 1200px; margin: 0 auto; }
+  .stats { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; min-width: 150px; }
+  .stat b { display: block; font-size: 22px; }
+  .stat small { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  .card {
+    background: linear-gradient(180deg, var(--card2), var(--card)); border: 1px solid var(--line);
+    border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
+    transition: transform .15s ease, border-color .15s ease;
+  }
+  .card:hover { transform: translateY(-2px); border-color: #3a4560; }
+  .card.alert { border-color: var(--warn); box-shadow: 0 0 0 1px rgba(251,191,36,.25) inset; }
+  .card h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; word-break: break-word; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .price { font-size: 22px; font-weight: 700; }
+  .unit { color: var(--muted); font-size: 13px; }
+  .badge { font-size: 12px; padding: 4px 8px; border-radius: 999px; font-weight: 600; }
+  .up { background: rgba(248,113,113,.15); color: var(--up); }
+  .down { background: rgba(52,211,153,.15); color: var(--down); }
+  .flat { background: #242c3b; color: var(--muted); }
+  .stock { font-size: 14px; color: var(--muted); }
+  .stock b { color: var(--text); font-size: 16px; }
+  svg.spark { width: 100%; height: 42px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .empty { text-align: center; color: var(--muted); padding: 60px 10px; }
+  /* modal */
+  .modal { position: fixed; inset: 0; background: rgba(5,8,14,.7); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
+  .modal.open { display: flex; }
+  .sheet { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; width: min(680px, 100%); max-height: 90vh; overflow: auto; }
+  .sheet h2 { margin: 0 0 10px; font-size: 18px; }
+  textarea { width: 100%; min-height: 260px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  .msg { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; }
+  .msg.ok { background: rgba(52,211,153,.12); color: var(--down); }
+  .msg.warn { background: rgba(251,191,36,.12); color: var(--warn); }
+  .msg.err { background: rgba(248,113,113,.12); color: var(--up); }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+  .list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .list .item { display: flex; justify-content: space-between; align-items: center; background: var(--card2); border-radius: 12px; padding: 8px 10px; font-size: 14px; }
+  h2.section { margin: 26px 0 10px; font-size: 16px; color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧾 <span>Raktár</span></h1>
+  <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
+  <select id="sort">
+    <option value="name">Név szerint</option>
+    <option value="change">Árváltozás szerint</option>
+    <option value="stock">Készlet szerint</option>
+  </select>
+  <button id="openPaste">+ Blokk</button>
+</header>
+
+<main>
+  <div class="stats">
+    <div class="stat"><small>Termékek</small><b id="stProducts">–</b></div>
+    <div class="stat"><small>Árváltozás (figyelmeztetés)</small><b id="stAlerts">–</b></div>
+    <div class="stat"><small>Készleten lévő tétel</small><b id="stStock">–</b></div>
+  </div>
+  <div id="grid" class="grid"></div>
+  <div id="empty" class="empty" style="display:none">Még nincs termék. Nyomj a „+ Blokk” gombra, és illeszd be a Lidl blokk szövegét.</div>
+
+  <h2 class="section">Feldolgozott blokkok</h2>
+  <div id="receipts" class="list"></div>
+</main>
+
+<div id="paste" class="modal">
+  <div class="sheet">
+    <h2>Lidl blokk beillesztése</h2>
+    <p class="muted">Tölts fel egy képet (PNG/JPG) a blokkról, vagy másold be a szöveget. Képnél a felismert szöveget ellenőrizd, javítsd, és utána kattints a feldolgozásra.</p>
+    <div class="row" style="margin-bottom:10px">
+      <input type="file" id="imgFile" accept="image/*">
+      <button class="ghost small" id="ocrBtn">Kép beolvasása</button>
+    </div>
+    <textarea id="pasteText" placeholder="ELEPHANT CHIPS SZE   899  B00&#10;..."></textarea>
+    <div id="pasteMsg"></div>
+    <div class="actions">
+      <button class="ghost" id="cancelPaste">Mégse</button>
+      <button id="submitPaste">Feldolgozás</button>
+    </div>
+  </div>
+</div>
+
+<div id="detail" class="modal">
+  <div class="sheet">
+    <h2 id="dTitle"></h2>
+    <div id="dBody"></div>
+    <div class="actions"><button class="ghost" id="closeDetail">Bezárás</button></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let products = [];
+
+const fmt = (n) => (n == null ? '–' : Math.round(n).toLocaleString('hu-HU') + ' Ft');
+const fmtQty = (n, unit) => (unit === 'kg' ? n.toFixed(3).replace(/\.?0+$/, '') : n) + ' ' + unit;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.detail || res.statusText), { status: res.status, data });
+  return data;
+}
+
+function spark(values) {
+  if (!values || values.length < 2) return '<svg class="spark" viewBox="0 0 100 42"></svg>';
+  const min = Math.min(...values), max = Math.max(...values);
+  const range = max - min || 1;
+  const pts = values.map((v, i) => {
+    const x = (i / (values.length - 1)) * 100;
+    const y = 38 - ((v - min) / range) * 34;
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  }).join(' ');
+  const last = values[values.length - 1] > values[values.length - 2] ? '#f87171' : '#34d399';
+  return `<svg class="spark" viewBox="0 0 100 42" preserveAspectRatio="none">
+    <polyline fill="none" stroke="${last}" stroke-width="2" points="${pts}" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function changeBadge(p) {
+  if (p.change_pct == null) return '<span class="badge flat">nincs változás</span>';
+  const cls = p.change_pct > 0 ? 'up' : p.change_pct < 0 ? 'down' : 'flat';
+  const arrow = p.change_pct > 0 ? '▲' : p.change_pct < 0 ? '▼' : '•';
+  return `<span class="badge ${cls}">${arrow} ${p.change_pct > 0 ? '+' : ''}${p.change_pct}%</span>`;
+}
+
+function render() {
+  const q = $('q').value.trim().toLowerCase();
+  const sort = $('sort').value;
+  let list = products.filter(p => p.name.toLowerCase().includes(q));
+  if (sort === 'change') list.sort((a, b) => Math.abs(b.change_pct || 0) - Math.abs(a.change_pct || 0));
+  else if (sort === 'stock') list.sort((a, b) => b.stock - a.stock);
+  else list.sort((a, b) => a.name.localeCompare(b.name, 'hu'));
+
+  $('grid').innerHTML = list.map(p => `
+    <div class="card ${p.alert ? 'alert' : ''}" data-id="${p.id}">
+      <div class="row"><h3>${escapeHtml(p.name)}</h3>${changeBadge(p)}</div>
+      <div class="row">
+        <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}${p.prev_price ? ' · előző ' + fmt(p.prev_price) : ''}</div></div>
+        <div class="stock" style="text-align:right">Készlet<br><b>${fmtQty(p.stock, p.unit)}</b></div>
+      </div>
+      ${spark(p.history)}
+      <div class="row">
+        <span class="muted">${p.last_date ? 'utoljára: ' + p.last_date : ''}</span>
+        <span>
+          <button class="ghost small" data-act="consume" data-id="${p.id}">−1</button>
+          <button class="ghost small" data-act="detail" data-id="${p.id}">Részletek</button>
+        </span>
+      </div>
+    </div>`).join('');
+
+  $('empty').style.display = products.length ? 'none' : 'block';
+  $('stProducts').textContent = products.length;
+  $('stAlerts').textContent = products.filter(p => p.alert).length;
+  $('stStock').textContent = products.filter(p => p.stock > 0).length;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function load() {
+  products = await api('api/products');
+  render();
+  const receipts = await api('api/receipts');
+  $('receipts').innerHTML = receipts.map(r => `
+    <div class="item">
+      <span>${r.receipt_date || '?'} · ${fmt(r.total)} · ${r.items} tétel</span>
+      <button class="ghost small" data-act="delReceipt" data-id="${r.id}">Törlés</button>
+    </div>`).join('') || '<div class="muted">Még nincs blokk.</div>';
+}
+
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const act = btn.dataset.act;
+  if (act === 'consume') {
+    await api(`api/products/${id}/consume`, { method: 'POST', body: JSON.stringify({ amount: 1 }) });
+    await load();
+  } else if (act === 'detail') {
+    openDetail(id);
+  } else if (act === 'delReceipt') {
+    if (!confirm('Törlöd ezt a blokkot? A készlet visszaáll.')) return;
+    await api(`api/receipts/${id}`, { method: 'DELETE' });
+    await load();
+  }
+});
+
+function openDetail(id) {
+  const p = products.find(x => String(x.id) === String(id));
+  if (!p) return;
+  $('dTitle').textContent = p.name;
+  const rows = p.history.map((v, i) => `<div class="item"><span>${i + 1}. vásárlás</span><b>${fmt(v)}</b></div>`).join('');
+  $('dBody').innerHTML = `
+    <div class="row" style="margin-bottom:10px">
+      <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}</div></div>
+      <div>${changeBadge(p)}</div>
+    </div>
+    ${spark(p.history)}
+    <div class="list">${rows || '<div class="muted">Nincs előzmény.</div>'}</div>`;
+  $('detail').classList.add('open');
+}
+
+$('openPaste').onclick = () => { $('paste').classList.add('open'); $('pasteMsg').innerHTML = ''; $('pasteText').focus(); };
+$('cancelPaste').onclick = () => $('paste').classList.remove('open');
+$('closeDetail').onclick = () => $('detail').classList.remove('open');
+
+async function submitPaste(force = false) {
+  const text = $('pasteText').value;
+  if (!text.trim()) return;
+  try {
+    const r = await api('api/receipts', { method: 'POST', body: JSON.stringify({ text, force }) });
+    let html = `<div class="msg ok">Kész: ${r.items_added} tétel rögzítve${r.date ? ' (' + r.date + ')' : ''}.</div>`;
+    if (r.skipped.length) html += `<div class="msg warn">Kihagyva (betét): ${r.skipped.map(escapeHtml).join(', ')}</div>`;
+    r.warnings.forEach(w => html += `<div class="msg warn">${escapeHtml(w)}</div>`);
+    $('pasteMsg').innerHTML = html;
+    $('pasteText').value = '';
+    await load();
+  } catch (err) {
+    if (err.status === 409) {
+      if (confirm(err.message + '\nMégis feldolgozzam?')) return submitPaste(true);
+    } else {
+      $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+}
+$('submitPaste').onclick = () => submitPaste(false);
+
+$('ocrBtn').onclick = async () => {
+  const file = $('imgFile').files[0];
+  if (!file) { $('pasteMsg').innerHTML = '<div class="msg warn">Előbb válassz ki egy képet.</div>'; return; }
+  $('pasteMsg').innerHTML = '<div class="msg warn">Kép olvasása… ez eltarthat egy percig.</div>';
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const res = await fetch('api/ocr', { method: 'POST', body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    $('pasteText').value = data.text;
+    $('pasteMsg').innerHTML = '<div class="msg ok">Szöveg felismerve. Ellenőrizd a sorokat, aztán kattints a Feldolgozásra.</div>';
+  } catch (err) {
+    $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+};
+
+$('q').addEventListener('input', render);
+$('sort').addEventListener('change', render);
+load();
+</script>
+</body>
+</html>

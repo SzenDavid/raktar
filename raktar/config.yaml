@@ -1,0 +1,18 @@
+name: "Raktár"
+version: "0.1.1"
+slug: "raktar"
+description: "Bevásárlás-raktár: Lidl blokkok alapján készlet és árfigyelés"
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+ingress_stream: false
+panel_icon: mdi:cart
+panel_title: Raktár
+panel_admin: false
+map:
+  - data:rw

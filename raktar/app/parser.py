@@ -1,0 +1,97 @@
+"""Lidl blokk szöveg feldolgozása.
+
+A bemásolt blokk soraiból kiszedi a tételeket, a mennyiségeket, a kedvezményeket
+és a dátumot. Súlyos/darabos tételeknél a mennyiség a névsor előtti sorból jön.
+"""
+import re
+from datetime import date
+
+ITEM_RE = re.compile(r"^(?P<name>.+?)\s+(?P<total>-?\d+(?: \d{3})*)\s+e?[A-Z]\d{2}\s*$")
+QTY_RE = re.compile(
+    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*\*\s*\d+(?:[.,]\d+)?\s*Ft"
+)
+SUM_RE = re.compile(r"^ÖSSZESEN:?\s*(?P<total>\d+(?: \d{3})*)\s*Ft")
+DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
+
+
+def _num(s: str) -> int:
+    return int(s.replace(" ", ""))
+
+
+def normalize_key(name: str) -> str:
+    return re.sub(r"\s+", " ", name.strip()).upper()
+
+
+def parse_receipt(text: str) -> dict:
+    items: list[dict] = []
+    basket_discounts: list[int] = []
+    pending: tuple[float, str] | None = None
+    subtotal_seen = False
+    grand_total: int | None = None
+    warnings: list[str] = []
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("RÉSZÖSSZEG"):
+            subtotal_seen = True
+            continue
+        m = SUM_RE.match(line)
+        if m:
+            grand_total = _num(m.group("total"))
+            break
+        m = QTY_RE.match(line)
+        if m:
+            pending = (float(m.group("qty").replace(",", ".")), m.group("unit"))
+            continue
+        m = ITEM_RE.match(line)
+        if not m:
+            continue
+
+        name = m.group("name").strip()
+        total = _num(m.group("total"))
+
+        # kedvezmény: a fizetés előtt az előző tételhez tartozik, utána kosárszintű
+        if "KEDVEZMÉNY" in name.upper() and total < 0:
+            if subtotal_seen or not items:
+                basket_discounts.append(total)
+            else:
+                items[-1]["discount"] += total
+            continue
+
+        qty, unit = pending if pending else (1.0, "db")
+        pending = None
+        items.append({
+            "name": name,
+            "key": normalize_key(name),
+            "qty": qty,
+            "unit": unit,
+            "total": total,
+            "discount": 0,
+            "deposit": "Visszav" in name,
+        })
+
+    receipt_date = None
+    dm = DATE_RE.search(text)
+    if dm:
+        receipt_date = date(int(dm.group(1)), int(dm.group(2)), int(dm.group(3))).isoformat()
+
+    # ellenőrzés: a tételek + kedvezmények összege egyezzen a blokk végösszegével
+    computed = sum(i["total"] + i["discount"] for i in items) + sum(basket_discounts)
+    if grand_total is None:
+        warnings.append("Nem találtam ÖSSZESEN sort, az összeg-ellenőrzés kimaradt.")
+    elif computed != grand_total:
+        warnings.append(f"Az összeg nem stimmel: a tételekből {computed} Ft, a blokkon {grand_total} Ft.")
+
+    for it in items:
+        it["net"] = it["total"] + it["discount"]
+        it["unit_price"] = round(it["net"] / it["qty"], 2) if it["qty"] else it["net"]
+
+    return {
+        "date": receipt_date,
+        "total": grand_total,
+        "items": items,
+        "basket_discounts": sum(basket_discounts),
+        "warnings": warnings,
+    }
