@@ -188,6 +188,7 @@ function render() {
         ${p.image_match ? `<span class="src" title="${escapeHtml(p.image_match)}">${p.image_match === 'kézi' ? 'kézi' : 'OFF'}</span>` : ''}
       </div>
       <div class="row"><h3>${escapeHtml(p.name)}</h3>${changeBadge(p)}</div>
+      ${p.note ? `<div class="muted" style="white-space:pre-wrap">${escapeHtml(p.note)}</div>` : ''}
       <div class="row">
         <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}${p.prev_price ? ' · előző ' + fmt(p.prev_price) : ''}</div></div>
         <div class="stock" style="text-align:right">Készlet<br><b>${fmtQty(p.stock, p.unit)}</b></div>
@@ -245,6 +246,7 @@ document.addEventListener('click', async (e) => {
       name: $('eName').value,
       unit: $('eUnit').value,
       stock: parseFloat($('eStock').value),
+      note: $('eNote').value,
     }) }), id);
   } else if (act === 'savePurchase') {
     const row = btn.closest('.item');
@@ -291,6 +293,8 @@ async function openDetail(id) {
     <h2 class="section">Termék</h2>
     <label class="muted">Név</label>
     <input id="eName" value="${escapeHtml(p.name)}" style="width:100%">
+    <label class="muted" style="display:block;margin-top:10px">Megjegyzés (mit jelent a blokkon szereplő rövid név?)</label>
+    <textarea id="eNote" style="min-height:70px;font-family:inherit;font-size:14px;width:100%" placeholder="pl. PARENYICA FÜST = füstölt parizer, 500 g-os">${escapeHtml(p.note || '')}</textarea>
     <div class="row" style="margin-top:10px;justify-content:flex-start;gap:16px;flex-wrap:wrap">
       <label class="muted">Egység <select id="eUnit"><option value="db">db</option><option value="kg">kg</option></select></label>
       <label class="muted">Készlet <input id="eStock" type="number" step="0.001" min="0" value="${p.stock}" style="width:120px"></label>

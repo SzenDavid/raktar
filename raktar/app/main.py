@@ -182,6 +182,7 @@ class ProductIn(BaseModel):
     name: str | None = None
     unit: str | None = None
     stock: float | None = None
+    note: str | None = None  # a blokk rövid nevének magyarázata, üres szöveg törli
 
 
 class PurchaseIn(BaseModel):
@@ -205,6 +206,7 @@ def edit_product(product_id: int, body: ProductIn):
             conn, product_id,
             name=body.name.strip() if body.name is not None else None,
             unit=body.unit, stock=body.stock,
+            note=body.note.strip() if body.note is not None else None,
         )
         return {"ok": True}
     finally:

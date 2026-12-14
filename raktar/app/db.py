@@ -45,6 +45,9 @@ def connect() -> sqlite3.Connection:
         conn.execute("ALTER TABLE products ADD COLUMN image_url TEXT")
         conn.execute("ALTER TABLE products ADD COLUMN image_match TEXT")
         conn.commit()
+    if "note" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN note TEXT")
+        conn.commit()
     return conn
 
 
@@ -161,6 +164,7 @@ def list_products(conn, alert_pct: float = 5.0):
             "history": [h["unit_price"] for h in hist[-12:]],
             "image_url": p["image_url"],
             "image_match": p["image_match"],
+            "note": p["note"],
         })
     return products
 
@@ -174,8 +178,8 @@ def consume(conn, product_id: int, amount: float) -> float:
     return row["stock"] if row else 0.0
 
 
-def update_product(conn, product_id: int, name=None, unit=None, stock=None) -> None:
-    """Név, egység és készlet javítása. A kulcs (a blokkokból jövő név) nem változik,
+def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None) -> None:
+    """Név, egység, készlet és megjegyzés javítása. A kulcs (a blokkokból jövő név) nem változik,
     így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
     fields, values = [], []
     if name is not None:
@@ -184,6 +188,8 @@ def update_product(conn, product_id: int, name=None, unit=None, stock=None) -> N
         fields.append("unit = ?"); values.append(unit)
     if stock is not None:
         fields.append("stock = ?"); values.append(stock)
+    if note is not None:
+        fields.append("note = ?"); values.append(note)
     if fields:
         conn.execute(f"UPDATE products SET {', '.join(fields)} WHERE id = ?", (*values, product_id))
         conn.commit()
