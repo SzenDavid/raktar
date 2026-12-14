@@ -240,21 +240,66 @@ document.addEventListener('click', async (e) => {
     if (!confirm('Törlöd ezt a blokkot? A készlet visszaáll.')) return;
     await api(`api/receipts/${id}`, { method: 'DELETE' });
     await load();
+  } else if (act === 'saveProduct') {
+    await saveEdit(() => api(`api/products/${id}`, { method: 'PATCH', body: JSON.stringify({
+      name: $('eName').value,
+      unit: $('eUnit').value,
+      stock: parseFloat($('eStock').value),
+    }) }), id);
+  } else if (act === 'savePurchase') {
+    const row = btn.closest('.item');
+    const qty = parseFloat(row.querySelector('[data-f="qty"]').value);
+    const unit_price = parseFloat(row.querySelector('[data-f="unit_price"]').value);
+    await saveEdit(() => api(`api/purchases/${id}`, { method: 'PATCH', body: JSON.stringify({ qty, unit_price }) }), btn.dataset.pid);
   }
 });
 
-function openDetail(id) {
+async function saveEdit(action, productId) {
+  try {
+    await action();
+    await load();
+    await openDetail(productId);
+    $('editMsg').innerHTML = '<div class="msg ok">Mentve.</div>';
+  } catch (err) {
+    $('editMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function openDetail(id) {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
+  let purchases = [];
+  try {
+    purchases = await api(`api/products/${id}/purchases`);
+  } catch (err) {
+    return alert(err.message);
+  }
   $('dTitle').textContent = p.name;
-  const rows = p.history.map((v, i) => `<div class="item"><span>${i + 1}. vásárlás</span><b>${fmt(v)}</b></div>`).join('');
+  const rows = purchases.map(b => `
+    <div class="item" style="flex-wrap:wrap;gap:8px">
+      <span class="muted" style="min-width:86px">${b.date || '?'}</span>
+      <label class="muted">mennyiség <input type="number" step="0.001" min="0.001" value="${b.qty}" data-f="qty" style="width:90px"></label>
+      <label class="muted">egységár <input type="number" step="1" min="0" value="${Math.round(b.unit_price)}" data-f="unit_price" style="width:100px"></label>
+      <button class="ghost small" data-act="savePurchase" data-id="${b.id}" data-pid="${p.id}">Mentés</button>
+    </div>`).join('');
   $('dBody').innerHTML = `
     <div class="row" style="margin-bottom:10px">
       <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}</div></div>
       <div>${changeBadge(p)}</div>
     </div>
     ${spark(p.history)}
-    <div class="list">${rows || '<div class="muted">Nincs előzmény.</div>'}</div>`;
+    <h2 class="section">Termék</h2>
+    <label class="muted">Név</label>
+    <input id="eName" value="${escapeHtml(p.name)}" style="width:100%">
+    <div class="row" style="margin-top:10px;justify-content:flex-start;gap:16px;flex-wrap:wrap">
+      <label class="muted">Egység <select id="eUnit"><option value="db">db</option><option value="kg">kg</option></select></label>
+      <label class="muted">Készlet <input id="eStock" type="number" step="0.001" min="0" value="${p.stock}" style="width:120px"></label>
+    </div>
+    <div class="actions"><button data-act="saveProduct" data-id="${p.id}">Termék mentése</button></div>
+    <h2 class="section">Vásárlások</h2>
+    <div class="list">${rows || '<div class="muted">Nincs vásárlás.</div>'}</div>
+    <div id="editMsg"></div>`;
+  $('eUnit').value = p.unit;
   $('detail').classList.add('open');
 }
 

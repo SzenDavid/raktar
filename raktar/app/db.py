@@ -172,3 +172,47 @@ def consume(conn, product_id: int, amount: float) -> float:
     conn.commit()
     row = conn.execute("SELECT stock FROM products WHERE id = ?", (product_id,)).fetchone()
     return row["stock"] if row else 0.0
+
+
+def update_product(conn, product_id: int, name=None, unit=None, stock=None) -> None:
+    """Név, egység és készlet javítása. A kulcs (a blokkokból jövő név) nem változik,
+    így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
+    fields, values = [], []
+    if name is not None:
+        fields.append("name = ?"); values.append(name)
+    if unit is not None:
+        fields.append("unit = ?"); values.append(unit)
+    if stock is not None:
+        fields.append("stock = ?"); values.append(stock)
+    if fields:
+        conn.execute(f"UPDATE products SET {', '.join(fields)} WHERE id = ?", (*values, product_id))
+        conn.commit()
+
+
+def list_purchases(conn, product_id: int):
+    return [dict(r) for r in conn.execute(
+        "SELECT p.id, p.purchase_date AS date, p.qty, p.unit, p.unit_price, p.total, r.id AS receipt_id"
+        " FROM purchases p JOIN receipts r ON r.id = p.receipt_id"
+        " WHERE p.product_id = ? ORDER BY p.purchase_date, p.id",
+        (product_id,),
+    ).fetchall()]
+
+
+def update_purchase(conn, purchase_id: int, qty=None, unit_price=None) -> bool:
+    """Egy vásárlási sor javítása. A készletet a mennyiség változásával együtt módosítjuk,
+    így a blokk törlése később is helyesen vonja vissza."""
+    row = conn.execute("SELECT * FROM purchases WHERE id = ?", (purchase_id,)).fetchone()
+    if row is None:
+        return False
+    new_qty = row["qty"] if qty is None else qty
+    new_price = row["unit_price"] if unit_price is None else unit_price
+    conn.execute(
+        "UPDATE purchases SET qty = ?, unit_price = ?, total = ? WHERE id = ?",
+        (new_qty, new_price, round(new_qty * new_price, 2), purchase_id),
+    )
+    conn.execute(
+        "UPDATE products SET stock = MAX(0, stock + ?) WHERE id = ?",
+        (new_qty - row["qty"], row["product_id"]),
+    )
+    conn.commit()
+    return True

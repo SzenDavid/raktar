@@ -1,5 +1,5 @@
 name: "Raktár"
-version: "0.1.3"
+version: "0.1.4"
 slug: "raktar"
 description: "Bevásárlás-raktár: Lidl blokkok alapján készlet és árfigyelés"
 arch:

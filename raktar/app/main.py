@@ -178,6 +178,63 @@ def lookup_missing(limit: int = 15):
         conn.close()
 
 
+class ProductIn(BaseModel):
+    name: str | None = None
+    unit: str | None = None
+    stock: float | None = None
+
+
+class PurchaseIn(BaseModel):
+    qty: float | None = None
+    unit_price: float | None = None
+
+
+@app.patch("/api/products/{product_id}")
+def edit_product(product_id: int, body: ProductIn):
+    if body.name is not None and not body.name.strip():
+        raise HTTPException(400, "A terméknév nem lehet üres.")
+    if body.unit is not None and body.unit not in ("db", "kg"):
+        raise HTTPException(400, "Az egység csak db vagy kg lehet.")
+    if body.stock is not None and body.stock < 0:
+        raise HTTPException(400, "A készlet nem lehet negatív.")
+    conn = db.connect()
+    try:
+        if not db.get_product(conn, product_id):
+            raise HTTPException(404, "Nincs ilyen termék.")
+        db.update_product(
+            conn, product_id,
+            name=body.name.strip() if body.name is not None else None,
+            unit=body.unit, stock=body.stock,
+        )
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/products/{product_id}/purchases")
+def product_purchases(product_id: int):
+    conn = db.connect()
+    try:
+        return db.list_purchases(conn, product_id)
+    finally:
+        conn.close()
+
+
+@app.patch("/api/purchases/{purchase_id}")
+def edit_purchase(purchase_id: int, body: PurchaseIn):
+    if body.qty is not None and body.qty <= 0:
+        raise HTTPException(400, "A mennyiségnek pozitívnak kell lennie.")
+    if body.unit_price is not None and body.unit_price < 0:
+        raise HTTPException(400, "Az egységár nem lehet negatív.")
+    conn = db.connect()
+    try:
+        if not db.update_purchase(conn, purchase_id, qty=body.qty, unit_price=body.unit_price):
+            raise HTTPException(404, "Nincs ilyen tétel.")
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
