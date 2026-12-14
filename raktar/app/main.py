@@ -123,6 +123,8 @@ class ImageIn(BaseModel):
 def _find_image(name: str):
     try:
         return images.lookup(name)
+    except images.TempError as e:  # OFF túlterhelt / korlátozva
+        raise HTTPException(503, str(e))
     except Exception as e:  # hálózati hiba, rossz válasz stb.
         raise HTTPException(502, f"Képkeresés nem sikerült: {e}")
 
@@ -154,18 +156,24 @@ def lookup_missing(limit: int = 15):
     try:
         todo = db.products_without_image(conn, limit)
         found = 0
+        checked = 0
+        stopped = False
         for p in todo:
             try:
                 res = images.lookup(p["name"])
+            except images.TempError:
+                stopped = True  # OFF most nem válaszol: nem írunk jelölést, a többit majd legközelebb
+                break
             except Exception:
-                res = None
+                continue  # átmeneti hiba: a termék marad „kép nélkül”, legközelebb újra próbáljuk
+            checked += 1
             if res:
                 db.set_image(conn, p["id"], res[0], res[1])
                 found += 1
             else:
                 # üres értéket írunk, hogy ne próbálkozzunk újra minden alkalommal
                 db.set_image(conn, p["id"], "", None)
-        return {"checked": len(todo), "found": found}
+        return {"checked": checked, "found": found, "stopped": stopped}
     finally:
         conn.close()
 
