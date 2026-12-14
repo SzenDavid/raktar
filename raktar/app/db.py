@@ -40,7 +40,31 @@ def connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
+    if "image_url" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN image_url TEXT")
+        conn.execute("ALTER TABLE products ADD COLUMN image_match TEXT")
+        conn.commit()
     return conn
+
+
+def set_image(conn, product_id: int, url: str | None, match: str | None = None):
+    conn.execute(
+        "UPDATE products SET image_url = ?, image_match = ? WHERE id = ?",
+        (url, match, product_id),
+    )
+    conn.commit()
+
+
+def products_without_image(conn, limit: int = 15):
+    return [dict(r) for r in conn.execute(
+        "SELECT id, name FROM products WHERE image_url IS NULL ORDER BY id LIMIT ?", (limit,)
+    ).fetchall()]
+
+
+def get_product(conn, product_id: int):
+    row = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    return dict(row) if row else None
 
 
 def find_duplicate_receipt(conn, receipt_date, total):
@@ -135,6 +159,8 @@ def list_products(conn, alert_pct: float = 5.0):
             "alert": change is not None and abs(change) >= alert_pct,
             "last_date": hist[-1]["date"] if hist else None,
             "history": [h["unit_price"] for h in hist[-12:]],
+            "image_url": p["image_url"],
+            "image_match": p["image_match"],
         })
     return products
 

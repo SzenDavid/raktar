@@ -76,6 +76,14 @@
   .list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
   .list .item { display: flex; justify-content: space-between; align-items: center; background: var(--card2); border-radius: 12px; padding: 8px 10px; font-size: 14px; }
   h2.section { margin: 26px 0 10px; font-size: 16px; color: var(--muted); font-weight: 600; }
+  .thumb {
+    height: 120px; border-radius: 14px; margin: -4px -4px 2px; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 30% 20%, #26324a, #151b27); overflow: hidden; position: relative;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+  .thumb .emoji { font-size: 46px; opacity: .85; }
+  .thumb .src { position: absolute; bottom: 4px; right: 6px; font-size: 10px; color: var(--muted); background: rgba(0,0,0,.45); padding: 2px 6px; border-radius: 8px; }
+  .thumb-hint { font-size: 11px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -87,6 +95,7 @@
     <option value="change">Árváltozás szerint</option>
     <option value="stock">Készlet szerint</option>
   </select>
+  <button class="ghost" id="lookupImages">🖼 Képek keresése</button>
   <button id="openPaste">+ Blokk</button>
 </header>
 
@@ -173,6 +182,11 @@ function render() {
 
   $('grid').innerHTML = list.map(p => `
     <div class="card ${p.alert ? 'alert' : ''}" data-id="${p.id}">
+      <div class="thumb">${p.image_url
+        ? `<img src="${escapeHtml(p.image_url)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'emoji',textContent:'🛒'}))">`
+        : '<span class="emoji">🛒</span>'}
+        ${p.image_match ? `<span class="src" title="${escapeHtml(p.image_match)}">${p.image_match === 'kézi' ? 'kézi' : 'OFF'}</span>` : ''}
+      </div>
       <div class="row"><h3>${escapeHtml(p.name)}</h3>${changeBadge(p)}</div>
       <div class="row">
         <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}${p.prev_price ? ' · előző ' + fmt(p.prev_price) : ''}</div></div>
@@ -183,6 +197,7 @@ function render() {
         <span class="muted">${p.last_date ? 'utoljára: ' + p.last_date : ''}</span>
         <span>
           <button class="ghost small" data-act="consume" data-id="${p.id}">−1</button>
+          <button class="ghost small" data-act="image" data-id="${p.id}" title="Kép keresése / megadása">🖼</button>
           <button class="ghost small" data-act="detail" data-id="${p.id}">Részletek</button>
         </span>
       </div>
@@ -219,6 +234,8 @@ document.addEventListener('click', async (e) => {
     await load();
   } else if (act === 'detail') {
     openDetail(id);
+  } else if (act === 'image') {
+    await setImage(id);
   } else if (act === 'delReceipt') {
     if (!confirm('Törlöd ezt a blokkot? A készlet visszaáll.')) return;
     await api(`api/receipts/${id}`, { method: 'DELETE' });
@@ -280,6 +297,37 @@ $('ocrBtn').onclick = async () => {
     $('pasteMsg').innerHTML = '<div class="msg ok">Szöveg felismerve. Ellenőrizd a sorokat, aztán kattints a Feldolgozásra.</div>';
   } catch (err) {
     $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+};
+
+async function setImage(id) {
+  const p = products.find(x => String(x.id) === String(id));
+  if (!p) return;
+  try {
+    await api(`api/products/${id}/image`, { method: 'POST', body: JSON.stringify({}) });
+  } catch (err) {
+    if (err.status !== 404) return alert(err.message);
+    const url = prompt(`Nem találtam képet ehhez: „${p.name}”.\nIllessz be egy kép-URL-t (üresen hagyva marad az emoji):`, '');
+    if (!url) return;
+    try {
+      await api(`api/products/${id}/image`, { method: 'POST', body: JSON.stringify({ url: url.trim() }) });
+    } catch (e2) { return alert(e2.message); }
+  }
+  await load();
+}
+
+$('lookupImages').onclick = async () => {
+  $('lookupImages').disabled = true;
+  $('lookupImages').textContent = '🖼 Keresés…';
+  try {
+    const r = await api('api/images/lookup-missing?limit=15', { method: 'POST' });
+    alert(`Ellenőrizve: ${r.checked} termék, képet találtam: ${r.found}.`);
+    await load();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    $('lookupImages').disabled = false;
+    $('lookupImages').textContent = '🖼 Képek keresése';
   }
 };
 
