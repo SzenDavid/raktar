@@ -741,11 +741,12 @@ $('shopCopy').onclick = async () => {
 };
 
 $('shopTodo').onclick = async () => {
-  const items = shopItems();
-  if (!items.length) { $('shopMsg').innerHTML = '<div class="msg warn">A lista üres.</div>'; return; }
+  if (!(window._shopList || []).length) { $('shopMsg').innerHTML = '<div class="msg warn">A lista üres.</div>'; return; }
   try {
-    const r = await api('api/shopping/todo', { method: 'POST', body: JSON.stringify({ items }) });
+    const r = await api('api/shopping/todo', { method: 'POST' });
+    await openShopping();
     $('shopMsg').innerHTML = `<div class="msg ok">Elküldve a teendő-listába: ${r.sent} tétel.</div>`;
+    await load();
   } catch (err) {
     $('shopMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
   }

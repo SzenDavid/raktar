@@ -131,29 +131,42 @@ class ShoppingTodoIn(BaseModel):
 
 
 @app.post("/api/shopping/todo")
-def shopping_to_ha(body: ShoppingTodoIn):
-    """A bevásárlólista tételeit beírja egy Home Assistant teendő-listába (todo.* entitás),
-    az add-on beállításában megadott entitásba."""
+def shopping_to_ha():
+    """A bevásárlólista tételeit beírja a Home Assistant teendő-listájába (todo.* entitás,
+    az add-on beállításában: todo_entity). A sikeresen elküldött tételek a listáról eltűnnek,
+    amíg a készletük nem változik."""
     entity = _ha_todo_entity()
     token = os.environ.get("SUPERVISOR_TOKEN")
     if not entity:
         raise HTTPException(400, "Nincs beállítva teendő-lista (add-on beállítás: todo_entity).")
     if not token:
         raise HTTPException(503, "A Home Assistant elérése nem elérhető ebben a környezetben.")
-    sent = 0
-    for item in body.items:
-        req = urllib.request.Request(
-            "http://supervisor/core/api/services/todo/add_item",
-            data=json.dumps({"entity_id": entity, "item": item[:250]}).encode(),
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15):
-                sent += 1
-        except urllib.error.URLError as e:
-            raise HTTPException(502, f"Nem sikerült a teendő-listába írni ({sent} elem ment el): {e}")
-    return {"sent": sent}
+    conn = db.connect()
+    sent_ids: list[int] = []
+    error = None
+    try:
+        for s in db.shopping_list(conn):
+            req = urllib.request.Request(
+                "http://supervisor/core/api/services/todo/add_item",
+                data=json.dumps({
+                    "entity_id": entity,
+                    "item": f"{s['name']} ({s['need']} {s['unit']})"[:250],
+                }).encode(),
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15):
+                    sent_ids.append(s["id"])
+            except urllib.error.URLError as e:
+                error = e
+                break
+        db.mark_todo_sent(conn, sent_ids)
+    finally:
+        conn.close()
+    if error is not None:
+        raise HTTPException(502, f"Nem sikerült a teendő-listába írni ({len(sent_ids)} elem elment): {error}")
+    return {"sent": len(sent_ids)}
 
 
 @app.get("/api/backup")

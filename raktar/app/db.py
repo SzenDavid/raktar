@@ -74,6 +74,10 @@ def connect() -> sqlite3.Connection:
         # a legkorábbi lejárat a készletre (ISO dátum)
         conn.execute("ALTER TABLE products ADD COLUMN expires_on TEXT")
         conn.commit()
+    if "todo_stock" not in cols:
+        # a teendő-listára küldéskor a készlet értéke; amíg nem változik, a tétel nem jelenik meg újra
+        conn.execute("ALTER TABLE products ADD COLUMN todo_stock REAL")
+        conn.commit()
     loc_cols = {r[1] for r in conn.execute("PRAGMA table_info(locations)")}
     if "shelf_days" not in loc_cols:
         # a hely eltarthatósága napokban; az alap helyekre tipikus értékek
@@ -400,11 +404,14 @@ def set_product_location(conn, product_id: int, location_id: int | None) -> None
 
 
 def shopping_list(conn):
-    """Ami a minimum alá esett: a hiányzó mennyiség (db egész számra felfelé, kg három tizedesre)."""
+    """Ami a minimum alá esett, és még nincs elküldve a teendő-listára (vagy azóta változott a készlet):
+    a hiányzó mennyiség (db egész számra felfelé, kg három tizedesre)."""
     out = []
     for r in conn.execute(
         "SELECT id, name, unit, stock, min_stock FROM products"
-        " WHERE min_stock > 0 AND stock < min_stock ORDER BY name COLLATE NOCASE"
+        " WHERE min_stock > 0 AND stock < min_stock"
+        " AND (todo_stock IS NULL OR todo_stock <> stock)"
+        " ORDER BY name COLLATE NOCASE"
     ).fetchall():
         need = r["min_stock"] - r["stock"]
         need = math.ceil(need - 1e-9) if r["unit"] == "db" else round(need, 3)
@@ -413,6 +420,13 @@ def shopping_list(conn):
             "stock": round(r["stock"], 3), "min_stock": r["min_stock"], "need": need,
         })
     return out
+
+
+def mark_todo_sent(conn, product_ids: list[int]) -> None:
+    """A teendő-listára küldött termékek készletét rögzíti: amíg az nem változik, nem kerülnek újra a listára."""
+    for pid in product_ids:
+        conn.execute("UPDATE products SET todo_stock = stock WHERE id = ?", (pid,))
+    conn.commit()
 
 
 def merge_products(conn, source_id: int, target_id: int) -> None:
