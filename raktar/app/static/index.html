@@ -141,6 +141,9 @@
     content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--gc);
     box-shadow: 0 0 10px var(--gc);
   }
+  .exp { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .exp.soon { color: var(--warn); }
+  .exp.late { color: var(--up); }
   @media (max-width: 560px) {
     .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
     .stat b { font-size: 18px; }
@@ -155,6 +158,7 @@
   <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
   <button class="ghost" data-act="openLocations">📍 Helyek</button>
   <button class="ghost" data-act="openShopping">🛒 Lista</button>
+  <button class="ghost" data-act="openStats">📊 Statisztika</button>
   <button class="ghost" data-act="openMaint">⚙ Mentés</button>
   <button id="openPaste">+ Blokk</button>
 </header>
@@ -218,6 +222,19 @@
       <button class="ghost" id="shopTodo">Küldés a HA teendő-listába</button>
       <button class="ghost" id="closeShop">Bezárás</button>
     </div>
+  </div>
+</div>
+
+<div id="stats" class="modal">
+  <div class="sheet">
+    <h2>Statisztika</h2>
+    <h2 class="section">Hamarosan lejár (7 nap)</h2>
+    <div id="statExpiring" class="list"></div>
+    <h2 class="section">Havi költés</h2>
+    <div id="statMonthly" class="list"></div>
+    <h2 class="section">Árváltozás (utolsó 90 nap)</h2>
+    <div id="statMovers" class="list"></div>
+    <div class="actions"><button class="ghost" id="closeStats">Bezárás</button></div>
   </div>
 </div>
 
@@ -340,6 +357,7 @@ function cardHtml(p) {
       ${p.note ? `<div class="note">${escapeHtml(p.note)}</div>` : ''}
       <div class="tile-foot">
         <span class="muted">Készlet <b>${fmtQty(p.stock, p.unit)}</b>${p.last_date ? ' · ' + p.last_date : ''}</span>
+        ${expChip(p)}
         <span class="buttons">
           <button class="ghost small" data-act="consume" data-id="${p.id}">−1</button>
           <button class="ghost small" data-act="detail" data-id="${p.id}">Részletek</button>
@@ -467,6 +485,7 @@ async function openDetail(id) {
       <div><label>Egység</label><select id="eUnit"><option value="db">db</option><option value="kg">kg</option></select></div>
       <div><label>Készlet</label><input id="eStock" type="number" step="0.001" min="0" value="${p.stock}"></div>
       <div><label>Minimum (bevásárlólista)</label><input id="eMin" type="number" step="0.001" min="0" value="${p.min_stock || 0}"></div>
+      <div><label>Legkorábbi lejárat</label><input id="eExp" type="date" value="${p.expires_on || ''}"></div>
     </div>
     <div class="actions"><button data-act="saveProduct" data-id="${p.id}">Termék mentése</button></div>
 
@@ -496,7 +515,11 @@ function renderLocations() {
   $('locList').innerHTML = locations.map(l => `
     <div class="item">
       <span>📍 ${escapeHtml(l.name)} <span class="muted">· ${counts(l.id)} termék</span></span>
-      <button class="danger small" data-act="delLocation" data-id="${l.id}">Törlés</button>
+      <span class="row" style="gap:6px">
+        <input type="number" min="0" max="3650" step="1" value="${l.shelf_days ?? ''}" placeholder="nap" data-shelf="${l.id}" style="width:78px;padding:6px 8px" title="Eltarthatóság napokban">
+        <button class="ghost small" data-act="saveShelf" data-id="${l.id}">Mentés</button>
+        <button class="danger small" data-act="delLocation" data-id="${l.id}">Törlés</button>
+      </span>
     </div>`).join('') || '<div class="muted">Még nincs hely.</div>';
 }
 
@@ -555,6 +578,18 @@ document.addEventListener('click', async (e) => {
     openLocations();
   } else if (act === 'openShopping') {
     openShopping().catch(err => alert(err.message));
+  } else if (act === 'openStats') {
+    openStats().catch(err => alert(err.message));
+  } else if (act === 'saveShelf') {
+    const raw = document.querySelector(`[data-shelf="${id}"]`).value;
+    try {
+      await api(`api/locations/${id}`, { method: 'PATCH', body: JSON.stringify({ shelf_days: raw === '' ? 0 : Number(raw) }) });
+      $('locMsg').innerHTML = '<div class="msg ok">Eltarthatóság mentve.</div>';
+      await load();
+      renderLocations();
+    } catch (err) {
+      $('locMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+    }
   } else if (act === 'openMaint') {
     $('maintMsg').innerHTML = '';
     $('maint').classList.add('open');
@@ -574,6 +609,7 @@ document.addEventListener('click', async (e) => {
       stock: parseFloat($('eStock').value),
       note: $('eNote').value,
       min_stock: parseFloat($('eMin').value) || 0,
+      expires_on: $('eExp').value || '',
     }) }), id);
   } else if (act === 'consumeCustom') {
     const p = products.find(x => String(x.id) === String(id));
@@ -701,6 +737,38 @@ $('shopTodo').onclick = async () => {
 };
 
 $('closeShop').onclick = () => $('shop').classList.remove('open');
+$('closeStats').onclick = () => $('stats').classList.remove('open');
+
+// a kártyán a legkorábbi lejárat jelzése (7 napon belül sárga, lejárt piros)
+function expChip(p) {
+  if (p.days_left == null || p.stock <= 0) return '';
+  const cls = p.days_left < 0 ? 'late' : p.days_left <= 7 ? 'soon' : '';
+  const text = p.days_left < 0 ? 'lejárt' : p.days_left === 0 ? 'ma jár le' : `lejár: ${p.expires_on}`;
+  return `<span class="exp ${cls}">⏳ ${text}</span>`;
+}
+
+async function openStats() {
+  const s = await api('api/stats');
+  $('statExpiring').innerHTML = s.expiring.map(e => `
+    <div class="item">
+      <span>${escapeHtml(e.name)} <span class="muted">· ${escapeHtml(e.location || 'nincs hely')}</span></span>
+      <b style="color:${e.days_left < 0 ? 'var(--up)' : 'var(--warn)'}">${e.days_left < 0 ? 'lejárt' : e.days_left === 0 ? 'ma' : e.days_left + ' nap'}</b>
+    </div>`).join('') || '<div class="muted">Nincs hamarosan lejáró tétel.</div>';
+  const max = Math.max(1, ...s.monthly.map(m => m.total || 0));
+  $('statMonthly').innerHTML = s.monthly.map(m => `
+    <div class="item" style="flex-direction:column;align-items:stretch">
+      <div class="row"><span>${m.month}</span><b>${fmt(m.total)} <span class="muted">· ${m.items} tétel</span></b></div>
+      <div style="height:8px;border-radius:99px;background:var(--card);overflow:hidden">
+        <div style="height:100%;width:${Math.round((m.total || 0) / max * 100)}%;background:linear-gradient(90deg,var(--accent),var(--accent2))"></div>
+      </div>
+    </div>`).join('') || '<div class="muted">Még nincs vásárlás.</div>';
+  const moves = [
+    ...s.movers_up.map(m => `<div class="item"><span>${escapeHtml(m.name)} <span class="muted">${fmt(m.from)} → ${fmt(m.to)}</span></span><b style="color:var(--up)">▲ +${m.pct}%</b></div>`),
+    ...s.movers_down.map(m => `<div class="item"><span>${escapeHtml(m.name)} <span class="muted">${fmt(m.from)} → ${fmt(m.to)}</span></span><b style="color:var(--down)">▼ ${m.pct}%</b></div>`),
+  ];
+  $('statMovers').innerHTML = moves.join('') || '<div class="muted">Nincs elég adat (legalább két vásárlás kell egy termékből).</div>';
+  $('stats').classList.add('open');
+}
 $('closeMaint').onclick = () => $('maint').classList.remove('open');
 
 $('backupBtn').onclick = () => { window.location.href = 'api/backup'; };

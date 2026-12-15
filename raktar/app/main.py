@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 import db
+import ha
 from parser import parse_receipt
 
 STATIC = Path(__file__).parent / "static"
@@ -237,6 +238,11 @@ class ProductIn(BaseModel):
     stock: float | None = None
     note: str | None = None  # a blokk rövid nevének magyarázata, üres szöveg törli
     min_stock: float | None = None  # 0 = nincs minimum, nem kerül a bevásárlólistára
+    expires_on: str | None = None  # ISO dátum; üres szöveg törli, ha nincs megadva, nem változik
+
+
+class LocationPatchIn(BaseModel):
+    shelf_days: int | None = None  # eltarthatóság napokban; 0 vagy null = nincs beállítva
 
 
 class MergeIn(BaseModel):
@@ -258,6 +264,15 @@ def edit_product(product_id: int, body: ProductIn):
         raise HTTPException(400, "A készlet nem lehet negatív.")
     if body.min_stock is not None and body.min_stock < 0:
         raise HTTPException(400, "A minimum készlet nem lehet negatív.")
+    expires = db._UNSET
+    if body.expires_on is not None:
+        if body.expires_on == "":
+            expires = None
+        else:
+            try:
+                expires = date.fromisoformat(body.expires_on).isoformat()
+            except ValueError:
+                raise HTTPException(400, "A lejárati dátum formátuma: ÉÉÉÉ-HH-NN.")
     conn = db.connect()
     try:
         if not db.get_product(conn, product_id):
@@ -268,8 +283,31 @@ def edit_product(product_id: int, body: ProductIn):
             unit=body.unit, stock=body.stock,
             note=body.note.strip() if body.note is not None else None,
             min_stock=body.min_stock,
+            expires_on=expires,
         )
         return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.patch("/api/locations/{location_id}")
+def edit_location(location_id: int, body: LocationPatchIn):
+    if body.shelf_days is not None and not (0 <= body.shelf_days <= 3650):
+        raise HTTPException(400, "Az eltarthatóság 0 és 3650 nap között lehet.")
+    conn = db.connect()
+    try:
+        if not db.set_location_shelf(conn, location_id, body.shelf_days or None):
+            raise HTTPException(404, "Nincs ilyen hely.")
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/stats")
+def stats():
+    conn = db.connect()
+    try:
+        return db.stats(conn)
     finally:
         conn.close()
 
@@ -376,4 +414,17 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.middleware("http")
+async def publish_after_change(request, call_next):
+    """Sikeres módosítás után frissíti a HA érzékelőket (a háttérben, nem lassítja a választ)."""
+    response = await call_next(request)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
+            and response.status_code < 400:
+        ha.publish_async()
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+# induláskor is közzéteszünk, hogy az érzékelők azonnal éljenek
+ha.publish_async()

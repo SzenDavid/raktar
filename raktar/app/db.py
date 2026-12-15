@@ -2,10 +2,11 @@
 import math
 import re
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 DB_PATH = Path(__import__("os").environ.get("DATA_DIR", "/data")) / "raktar.db"
+_UNSET = object()  # "nem változik" jelölő a részleges frissítéshez
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS receipts (
@@ -69,6 +70,16 @@ def connect() -> sqlite3.Connection:
         # minimum készlet: ez alá esve a tétel a bevásárlólistára kerül (0 = nincs lista)
         conn.execute("ALTER TABLE products ADD COLUMN min_stock REAL NOT NULL DEFAULT 0")
         conn.commit()
+    if "expires_on" not in cols:
+        # a legkorábbi lejárat a készletre (ISO dátum)
+        conn.execute("ALTER TABLE products ADD COLUMN expires_on TEXT")
+        conn.commit()
+    loc_cols = {r[1] for r in conn.execute("PRAGMA table_info(locations)")}
+    if "shelf_days" not in loc_cols:
+        # a hely eltarthatósága napokban; az alap helyekre tipikus értékek
+        conn.execute("ALTER TABLE locations ADD COLUMN shelf_days INTEGER")
+        conn.executemany("UPDATE locations SET shelf_days = ? WHERE name = ?", [(7, "Hűtő"), (180, "Mélyhűtő")])
+        conn.commit()
     return conn
 
 
@@ -118,6 +129,24 @@ def resolve_product(conn, key: str):
     return product_id
 
 
+def _apply_expiry(conn, product_id: int, prev, purchase_date: str) -> None:
+    """Az új készlet lejárata a hely eltarthatósága alapján (ha a helyhez van beállítva).
+    Ha volt már készlet és lejárat, a korábbi (hamarabbi) dátum marad."""
+    if prev is None or prev["location_id"] is None:
+        return
+    loc = conn.execute("SELECT shelf_days FROM locations WHERE id = ?", (prev["location_id"],)).fetchone()
+    if not loc or not loc["shelf_days"]:
+        return
+    try:
+        base = date.fromisoformat(purchase_date)
+    except (TypeError, ValueError):
+        return
+    new_exp = (base + timedelta(days=loc["shelf_days"])).isoformat()
+    old = prev["expires_on"]
+    final = new_exp if (prev["stock"] <= 0 or not old) else min(old, new_exp)
+    conn.execute("UPDATE products SET expires_on = ? WHERE id = ?", (final, product_id))
+
+
 def add_receipt(conn, parsed: dict) -> int:
     today = date.today().isoformat()
     cur = conn.execute(
@@ -142,7 +171,11 @@ def add_receipt(conn, parsed: dict) -> int:
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
             (receipt_id, product_id, it["qty"], it["unit"], it["unit_price"], it["net"], purchase_date),
         )
+        prev = conn.execute(
+            "SELECT stock, expires_on, location_id FROM products WHERE id = ?", (product_id,)
+        ).fetchone()
         conn.execute("UPDATE products SET stock = stock + ? WHERE id = ?", (it["qty"], product_id))
+        _apply_expiry(conn, product_id, prev, purchase_date)
 
     conn.commit()
     return receipt_id
@@ -191,6 +224,8 @@ def list_products(conn, alert_pct: float = 5.0):
         change = None
         if last is not None and prev:
             change = round((last - prev) / prev * 100, 1)
+        exp = p["expires_on"]
+        days_left = (date.fromisoformat(exp) - date.today()).days if exp else None
         products.append({
             "id": p["id"],
             "name": p["name"],
@@ -204,6 +239,8 @@ def list_products(conn, alert_pct: float = 5.0):
             "history": [h["unit_price"] for h in hist[-12:]],
             "note": p["note"],
             "min_stock": p["min_stock"],
+            "expires_on": exp,
+            "days_left": days_left,
             "location_id": p["location_id"],
             "location": p["location_name"],
         })
@@ -219,7 +256,8 @@ def consume(conn, product_id: int, amount: float) -> float:
     return row["stock"] if row else 0.0
 
 
-def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None, min_stock=None) -> None:
+def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None, min_stock=None,
+                   expires_on=_UNSET) -> None:
     """Név, egység, készlet, megjegyzés és minimum készlet javítása. A kulcs (a blokkokból jövő név)
     nem változik, így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
     fields, values = [], []
@@ -233,6 +271,8 @@ def update_product(conn, product_id: int, name=None, unit=None, stock=None, note
         fields.append("note = ?"); values.append(note)
     if min_stock is not None:
         fields.append("min_stock = ?"); values.append(min_stock)
+    if expires_on is not _UNSET:
+        fields.append("expires_on = ?"); values.append(expires_on)
     if fields:
         conn.execute(f"UPDATE products SET {', '.join(fields)} WHERE id = ?", (*values, product_id))
         if name is not None:
@@ -277,9 +317,65 @@ def update_purchase(conn, purchase_id: int, qty=None, unit_price=None) -> bool:
 
 def list_locations(conn):
     return [dict(r) for r in conn.execute(
-        "SELECT l.id, l.name, COUNT(p.id) AS products FROM locations l"
+        "SELECT l.id, l.name, l.shelf_days, COUNT(p.id) AS products FROM locations l"
         " LEFT JOIN products p ON p.location_id = l.id GROUP BY l.id ORDER BY l.name COLLATE NOCASE"
     ).fetchall()]
+
+
+def set_location_shelf(conn, location_id: int, days: int | None) -> bool:
+    cur = conn.execute("UPDATE locations SET shelf_days = ? WHERE id = ?", (days, location_id))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def expiring_products(conn, days: int = 7):
+    """Készleten lévő termékek, amelyek lejárata a következő `days` napon belül van (vagy lejárt)."""
+    limit = (date.today() + timedelta(days=days)).isoformat()
+    out = []
+    for r in conn.execute(
+        "SELECT p.name, p.unit, p.stock, p.expires_on, l.name AS location FROM products p"
+        " LEFT JOIN locations l ON l.id = p.location_id"
+        " WHERE p.expires_on IS NOT NULL AND p.stock > 0 AND p.expires_on <= ? ORDER BY p.expires_on",
+        (limit,),
+    ).fetchall():
+        out.append({
+            "name": r["name"], "unit": r["unit"], "stock": round(r["stock"], 3),
+            "expires_on": r["expires_on"],
+            "days_left": (date.fromisoformat(r["expires_on"]) - date.today()).days,
+            "location": r["location"],
+        })
+    return out
+
+
+def stats(conn) -> dict:
+    """Havi költés, az utolsó 90 nap legnagyobb ármozgásai és a hamarosan lejáró tételek."""
+    monthly = [dict(r) for r in conn.execute(
+        "SELECT substr(purchase_date, 1, 7) AS month, ROUND(SUM(total)) AS total, COUNT(*) AS items"
+        " FROM purchases WHERE purchase_date IS NOT NULL GROUP BY month ORDER BY month DESC LIMIT 12"
+    ).fetchall()]
+    cutoff = (date.today() - timedelta(days=90)).isoformat()
+    series: dict[int, list] = {}
+    names: dict[int, str] = {}
+    for r in conn.execute(
+        "SELECT pu.product_id, pr.name, pu.unit_price FROM purchases pu"
+        " JOIN products pr ON pr.id = pu.product_id"
+        " WHERE pu.purchase_date >= ? ORDER BY pu.purchase_date, pu.id",
+        (cutoff,),
+    ).fetchall():
+        series.setdefault(r["product_id"], []).append(r["unit_price"])
+        names[r["product_id"]] = r["name"]
+    moves = []
+    for pid, prices in series.items():
+        if len(prices) < 2 or not prices[0]:
+            continue
+        pct = round((prices[-1] - prices[0]) / prices[0] * 100, 1)
+        moves.append({"name": names[pid], "pct": pct, "from": round(prices[0]), "to": round(prices[-1])})
+    return {
+        "monthly": monthly,
+        "movers_up": sorted([m for m in moves if m["pct"] > 0], key=lambda m: -m["pct"])[:5],
+        "movers_down": sorted([m for m in moves if m["pct"] < 0], key=lambda m: m["pct"])[:5],
+        "expiring": expiring_products(conn),
+    }
 
 
 def add_location(conn, name: str) -> int:
