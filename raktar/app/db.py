@@ -1,4 +1,5 @@
 """SQLite tárolás: blokkok, tételek (vásárlások), termékek és készlet."""
+import re
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -34,6 +35,10 @@ CREATE INDEX IF NOT EXISTS idx_purchases_product ON purchases(product_id, id);
 CREATE TABLE IF NOT EXISTS locations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT UNIQUE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS product_aliases (
+    key TEXT PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE
 );
 """
 
@@ -76,6 +81,38 @@ def find_duplicate_receipt(conn, receipt_date, total):
     ).fetchone()
 
 
+def _canon(key: str) -> str:
+    """Csak betűk és számok, nagybetűvel: a szóköz és az írásjel eltérése ne számítson."""
+    return "".join(ch for ch in key.upper() if ch.isalnum())
+
+
+def resolve_product(conn, key: str):
+    """Melyik meglévő termékhez tartozik a blokk-név. Sorrend: pontos kulcs, mentett alias,
+    majd az írásjel nélküli alak. Egyértelmű találatot aliasként megjegyez, így legközelebb
+    már pontosan egyezik. Ha nincs vagy több is lehet, None (új termék lesz)."""
+    row = conn.execute("SELECT id FROM products WHERE key = ?", (key,)).fetchone()
+    if row:
+        return row["id"]
+    row = conn.execute("SELECT product_id FROM product_aliases WHERE key = ?", (key,)).fetchone()
+    if row:
+        return row["product_id"]
+    canon = _canon(key)
+    if not canon:
+        return None
+    found = set()
+    for r in conn.execute("SELECT id, key FROM products"):
+        if _canon(r["key"]) == canon:
+            found.add(r["id"])
+    for r in conn.execute("SELECT product_id, key FROM product_aliases"):
+        if _canon(r["key"]) == canon:
+            found.add(r["product_id"])
+    if len(found) != 1:
+        return None
+    product_id = found.pop()
+    conn.execute("INSERT OR IGNORE INTO product_aliases (key, product_id) VALUES (?, ?)", (key, product_id))
+    return product_id
+
+
 def add_receipt(conn, parsed: dict) -> int:
     today = date.today().isoformat()
     cur = conn.execute(
@@ -88,15 +125,13 @@ def add_receipt(conn, parsed: dict) -> int:
     for it in parsed["items"]:
         if it["deposit"]:
             continue
-        row = conn.execute("SELECT id FROM products WHERE key = ?", (it["key"],)).fetchone()
-        if row is None:
+        product_id = resolve_product(conn, it["key"])
+        if product_id is None:
             cur = conn.execute(
                 "INSERT INTO products (key, name, unit, stock) VALUES (?, ?, ?, 0)",
                 (it["key"], it["name"], it["unit"]),
             )
             product_id = cur.lastrowid
-        else:
-            product_id = row["id"]
         conn.execute(
             "INSERT INTO purchases (receipt_id, product_id, qty, unit, unit_price, total, purchase_date)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -192,6 +227,14 @@ def update_product(conn, product_id: int, name=None, unit=None, stock=None, note
         fields.append("note = ?"); values.append(note)
     if fields:
         conn.execute(f"UPDATE products SET {', '.join(fields)} WHERE id = ?", (*values, product_id))
+        if name is not None:
+            # az új nevet is megjegyezzük, hogy a blokkokban ez a név is ugyanehhez a termékhez kerüljön
+            alias = re.sub(r"\s+", " ", name.strip()).upper()
+            if alias:
+                conn.execute(
+                    "INSERT OR IGNORE INTO product_aliases (key, product_id) VALUES (?, ?)",
+                    (alias, product_id),
+                )
         conn.commit()
 
 
