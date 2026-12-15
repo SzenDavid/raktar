@@ -8,7 +8,7 @@ from datetime import date
 
 ITEM_RE = re.compile(r"^(?P<name>.+?)\s+(?P<total>-?\d+(?: \d{3})*)\s+e?[A-Z]\d{2}\s*$")
 QTY_RE = re.compile(
-    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*\*\s*\d+(?:[.,]\d+)?\s*Ft"
+    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*\*\s*(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft"
 )
 SUM_RE = re.compile(r"^ÖSSZESEN:?\s*(?P<total>\d+(?: \d{3})*)\s*Ft")
 DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
@@ -25,7 +25,7 @@ def normalize_key(name: str) -> str:
 def parse_receipt(text: str) -> dict:
     items: list[dict] = []
     basket_discounts: list[int] = []
-    pending: tuple[float, str] | None = None
+    pending: tuple[float, str, float] | None = None
     subtotal_seen = False
     grand_total: int | None = None
     warnings: list[str] = []
@@ -43,7 +43,8 @@ def parse_receipt(text: str) -> dict:
             break
         m = QTY_RE.match(line)
         if m:
-            pending = (float(m.group("qty").replace(",", ".")), m.group("unit"))
+            price = float(m.group("price").replace(" ", "").replace(",", "."))
+            pending = (float(m.group("qty").replace(",", ".")), m.group("unit"), price)
             continue
         m = ITEM_RE.match(line)
         if not m:
@@ -60,13 +61,14 @@ def parse_receipt(text: str) -> dict:
                 items[-1]["discount"] += total
             continue
 
-        qty, unit = pending if pending else (1.0, "db")
+        qty, unit, price = pending if pending else (1.0, "db", None)
         pending = None
         items.append({
             "name": name,
             "key": normalize_key(name),
             "qty": qty,
             "unit": unit,
+            "price": price,  # a blokkon kiírt egységár (pl. Ft/kg), kedvezmény előtt
             "total": total,
             "discount": 0,
             "deposit": "Visszav" in name,
@@ -86,7 +88,12 @@ def parse_receipt(text: str) -> dict:
 
     for it in items:
         it["net"] = it["total"] + it["discount"]
-        it["unit_price"] = round(it["net"] / it["qty"], 2) if it["qty"] else it["net"]
+        # a kiírt egységár a mérvadó (kg-os tételnél ez látszik igazán az árváltozásban);
+        # ha nincs kiírva, a nettó összegből számoljuk
+        if it["price"] is not None:
+            it["unit_price"] = it["price"]
+        else:
+            it["unit_price"] = round(it["net"] / it["qty"], 2) if it["qty"] else it["net"]
 
     return {
         "date": receipt_date,
