@@ -31,7 +31,13 @@ CREATE TABLE IF NOT EXISTS purchases (
     purchase_date TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_purchases_product ON purchases(product_id, id);
+CREATE TABLE IF NOT EXISTS locations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL
+);
 """
+
+DEFAULT_LOCATIONS = ["Spájz", "Hűtő", "Mélyhűtő"]
 
 
 def connect() -> sqlite3.Connection:
@@ -47,6 +53,11 @@ def connect() -> sqlite3.Connection:
         conn.commit()
     if "note" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN note TEXT")
+        conn.commit()
+    if "location_id" not in cols:
+        # első alkalommal: a hely-oszlop és az alap helyek létrejönnek; később a felhasználó bővítheti
+        conn.execute("ALTER TABLE products ADD COLUMN location_id INTEGER REFERENCES locations(id)")
+        conn.executemany("INSERT OR IGNORE INTO locations (name) VALUES (?)", [(n,) for n in DEFAULT_LOCATIONS])
         conn.commit()
     return conn
 
@@ -130,7 +141,10 @@ def product_history(conn, product_id: int):
 
 def list_products(conn, alert_pct: float = 5.0):
     products = []
-    for p in conn.execute("SELECT * FROM products ORDER BY name").fetchall():
+    for p in conn.execute(
+        "SELECT p.*, l.name AS location_name FROM products p"
+        " LEFT JOIN locations l ON l.id = p.location_id ORDER BY p.name"
+    ).fetchall():
         hist = product_history(conn, p["id"])
         last = hist[-1]["unit_price"] if hist else None
         prev = hist[-2]["unit_price"] if len(hist) > 1 else None
@@ -149,6 +163,8 @@ def list_products(conn, alert_pct: float = 5.0):
             "last_date": hist[-1]["date"] if hist else None,
             "history": [h["unit_price"] for h in hist[-12:]],
             "note": p["note"],
+            "location_id": p["location_id"],
+            "location": p["location_name"],
         })
     return products
 
@@ -206,3 +222,31 @@ def update_purchase(conn, purchase_id: int, qty=None, unit_price=None) -> bool:
     )
     conn.commit()
     return True
+
+
+def list_locations(conn):
+    return [dict(r) for r in conn.execute(
+        "SELECT l.id, l.name, COUNT(p.id) AS products FROM locations l"
+        " LEFT JOIN products p ON p.location_id = l.id GROUP BY l.id ORDER BY l.name COLLATE NOCASE"
+    ).fetchall()]
+
+
+def add_location(conn, name: str) -> int:
+    cur = conn.execute("INSERT INTO locations (name) VALUES (?)", (name,))
+    conn.commit()
+    return cur.lastrowid
+
+
+def delete_location(conn, location_id: int) -> bool:
+    """A helyet törli; a hozzá tartozó termékek helye üres lesz, a termékek nem törlődnek."""
+    if conn.execute("SELECT 1 FROM locations WHERE id = ?", (location_id,)).fetchone() is None:
+        return False
+    conn.execute("UPDATE products SET location_id = NULL WHERE location_id = ?", (location_id,))
+    conn.execute("DELETE FROM locations WHERE id = ?", (location_id,))
+    conn.commit()
+    return True
+
+
+def set_product_location(conn, product_id: int, location_id: int | None) -> None:
+    conn.execute("UPDATE products SET location_id = ? WHERE id = ?", (location_id, product_id))
+    conn.commit()

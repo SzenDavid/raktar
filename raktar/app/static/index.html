@@ -6,98 +6,142 @@
 <title>Raktár</title>
 <style>
   :root {
-    --bg: #0f1218; --card: #171c26; --card2: #1d2431; --line: #2a3345;
-    --text: #e8ecf4; --muted: #8a94a8; --accent: #6ee7b7; --accent2: #60a5fa;
-    --up: #f87171; --down: #34d399; --warn: #fbbf24;
+    --bg: #0c0f15; --card: #161b25; --card2: #1c2330; --line: #283246;
+    --text: #e8ecf4; --muted: #8b95a9; --accent: #6ee7b7; --accent2: #60a5fa;
+    --up: #f87171; --down: #34d399; --warn: #fbbf24; --pill: #1e3a5f; --pilltext: #bfdbfe;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    background: radial-gradient(1200px 600px at 10% -10%, #1b2440 0%, transparent 60%), var(--bg);
-    color: var(--text); min-height: 100vh;
+    background: radial-gradient(900px 500px at 0% -10%, #1a2448 0%, transparent 60%), var(--bg);
+    color: var(--text); min-height: 100vh; -webkit-font-smoothing: antialiased;
   }
   header {
-    position: sticky; top: 0; z-index: 5; backdrop-filter: blur(10px);
-    background: rgba(15,18,24,.75); border-bottom: 1px solid var(--line);
-    padding: 14px 18px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    position: sticky; top: 0; z-index: 5; backdrop-filter: blur(12px);
+    background: rgba(12,15,21,.8); border-bottom: 1px solid var(--line);
+    padding: 12px 16px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
   }
-  h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .3px; margin-right: 4px; }
   h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }
   .search { flex: 1; min-width: 160px; }
   input, textarea, select {
     background: var(--card2); color: var(--text); border: 1px solid var(--line);
     border-radius: 12px; padding: 10px 12px; font: inherit; outline: none;
   }
-  input:focus, textarea:focus { border-color: var(--accent2); }
-  .search input { width: 100%; }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent2); }
+  .search input, .search { width: 100%; }
   button {
     background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #06121a;
     border: 0; border-radius: 12px; padding: 10px 14px; font: inherit; font-weight: 600; cursor: pointer;
+    min-height: 40px;
   }
+  button:active { transform: scale(.98); }
   button.ghost { background: var(--card2); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
-  button.small { padding: 6px 10px; font-size: 13px; border-radius: 10px; }
-  main { padding: 18px; max-width: 1200px; margin: 0 auto; }
-  .stats { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; min-width: 150px; }
-  .stat b { display: block; font-size: 22px; }
-  .stat small { color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+  button.danger { background: rgba(248,113,113,.15); color: var(--up); border: 1px solid rgba(248,113,113,.3); font-weight: 500; }
+  button.small { padding: 7px 12px; font-size: 13px; border-radius: 10px; min-height: 34px; }
+  button.pill {
+    background: var(--pill); color: var(--pilltext); border: 0; padding: 4px 10px; font-size: 12px;
+    border-radius: 999px; font-weight: 600; min-height: 0;
+  }
+  main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+  .stat b { display: block; font-size: 22px; margin-top: 2px; }
+  .stat small { color: var(--muted); font-size: 12px; }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; flex: 1; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    background: var(--card2); border: 1px solid var(--line); color: var(--muted);
+    border-radius: 999px; padding: 8px 14px; white-space: nowrap; font-size: 14px; cursor: pointer; font-weight: 500;
+    min-height: 38px;
+  }
+  .chip.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #06121a; border-color: transparent; font-weight: 700; }
+  .chip span { opacity: .7; margin-left: 4px; font-size: 12px; }
+  .toolbar select { flex: 0 0 auto; }
+  .group { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; font-size: 16px; font-weight: 700; }
+  .group small { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
   .card {
     background: linear-gradient(180deg, var(--card2), var(--card)); border: 1px solid var(--line);
     border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
-    transition: transform .15s ease, border-color .15s ease;
+    transition: transform .15s ease, border-color .15s ease, opacity .15s ease;
   }
   .card:hover { transform: translateY(-2px); border-color: #3a4560; }
   .card.alert { border-color: var(--warn); box-shadow: 0 0 0 1px rgba(251,191,36,.25) inset; }
+  .card.no-stock { opacity: .6; }
   .card h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; word-break: break-word; }
   .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .price { font-size: 22px; font-weight: 700; }
   .unit { color: var(--muted); font-size: 13px; }
-  .badge { font-size: 12px; padding: 4px 8px; border-radius: 999px; font-weight: 600; }
+  .badge { font-size: 12px; padding: 4px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
   .up { background: rgba(248,113,113,.15); color: var(--up); }
   .down { background: rgba(52,211,153,.15); color: var(--down); }
   .flat { background: #242c3b; color: var(--muted); }
-  .stock { font-size: 14px; color: var(--muted); }
-  .stock b { color: var(--text); font-size: 16px; }
-  svg.spark { width: 100%; height: 42px; }
+  .stock { font-size: 13px; color: var(--muted); text-align: right; }
+  .stock b { color: var(--text); font-size: 16px; display: block; }
+  .card-actions { display: flex; gap: 6px; justify-content: space-between; align-items: center; }
+  .card-actions .buttons { display: flex; gap: 6px; }
+  svg.spark { width: 100%; height: 40px; }
   .muted { color: var(--muted); font-size: 12px; }
+  .note { white-space: pre-wrap; font-size: 13px; color: var(--muted); background: rgba(255,255,255,.03); border-radius: 10px; padding: 6px 8px; }
   .empty { text-align: center; color: var(--muted); padding: 60px 10px; }
   /* modal */
-  .modal { position: fixed; inset: 0; background: rgba(5,8,14,.7); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
+  .modal { position: fixed; inset: 0; background: rgba(5,8,14,.72); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
   .modal.open { display: flex; }
-  .sheet { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; width: min(680px, 100%); max-height: 90vh; overflow: auto; }
+  .sheet { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; width: min(640px, 100%); max-height: 90vh; overflow: auto; }
   .sheet h2 { margin: 0 0 10px; font-size: 18px; }
-  textarea { width: 100%; min-height: 260px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  .sheet label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  .sheet input, .sheet select, .sheet textarea { width: 100%; }
+  textarea { width: 100%; min-height: 240px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
   .msg { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 14px; }
   .msg.ok { background: rgba(52,211,153,.12); color: var(--down); }
   .msg.warn { background: rgba(251,191,36,.12); color: var(--warn); }
   .msg.err { background: rgba(248,113,113,.12); color: var(--up); }
-  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
-  .list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-  .list .item { display: flex; justify-content: space-between; align-items: center; background: var(--card2); border-radius: 12px; padding: 8px 10px; font-size: 14px; }
-  h2.section { margin: 26px 0 10px; font-size: 16px; color: var(--muted); font-weight: 600; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+  .list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .item { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--card2); border-radius: 12px; padding: 8px 10px; font-size: 14px; flex-wrap: wrap; }
+  .item input { width: 90px; padding: 6px 8px; }
+  .item label { margin: 0; }
+  h2.section { margin: 22px 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  .fieldrow { display: flex; gap: 12px; flex-wrap: wrap; }
+  .fieldrow > div { flex: 1; min-width: 140px; }
+  .loc-add { display: flex; gap: 8px; margin-top: 10px; }
+  .loc-add input { flex: 1; }
+  @media (max-width: 560px) {
+    .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .stat b { font-size: 18px; }
+    .stat small { font-size: 11px; }
+    .grid { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>🧾 <span>Raktár</span></h1>
   <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
-  <select id="sort">
-    <option value="name">Név szerint</option>
-    <option value="change">Árváltozás szerint</option>
-    <option value="stock">Készlet szerint</option>
-  </select>
+  <button class="ghost" data-act="openLocations">📍 Helyek</button>
   <button id="openPaste">+ Blokk</button>
 </header>
 
 <main>
   <div class="stats">
     <div class="stat"><small>Termékek</small><b id="stProducts">–</b></div>
-    <div class="stat"><small>Árváltozás (figyelmeztetés)</small><b id="stAlerts">–</b></div>
-    <div class="stat"><small>Készleten lévő tétel</small><b id="stStock">–</b></div>
+    <div class="stat"><small>Árváltozás</small><b id="stAlerts">–</b></div>
+    <div class="stat"><small>Készleten</small><b id="stStock">–</b></div>
   </div>
-  <div id="grid" class="grid"></div>
-  <div id="empty" class="empty" style="display:none">Még nincs termék. Nyomj a „+ Blokk” gombra, és illeszd be a Lidl blokk szövegét.</div>
+
+  <div class="toolbar">
+    <div id="chips" class="chips"></div>
+    <select id="sort">
+      <option value="name">Név</option>
+      <option value="change">Árváltozás</option>
+      <option value="stock">Készlet</option>
+    </select>
+  </div>
+
+  <div id="grid"></div>
+  <div id="empty" class="empty" style="display:none">Nincs megjeleníthető termék. Nyomj a „+ Blokk” gombra, és illeszd be a Lidl blokk szövegét.</div>
 
   <h2 class="section">Feldolgozott blokkok</h2>
   <div id="receipts" class="list"></div>
@@ -128,9 +172,25 @@
   </div>
 </div>
 
+<div id="locs" class="modal">
+  <div class="sheet">
+    <h2>Tárolási helyek</h2>
+    <p class="muted">Add hozzá a saját helyeidet (pl. Pince, Kamra, Erkély). A törölt hely termékei megmaradnak, csak a hely üres lesz.</p>
+    <div id="locList" class="list"></div>
+    <div class="loc-add">
+      <input id="newLoc" placeholder="Új hely neve" maxlength="40" autocomplete="off">
+      <button id="addLoc">Hozzáadás</button>
+    </div>
+    <div id="locMsg"></div>
+    <div class="actions"><button class="ghost" id="closeLocs">Bezárás</button></div>
+  </div>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
 let products = [];
+let locations = [];
+let locFilter = 'all';   // 'all' | 'none' | a hely azonosítója (szövegként)
 
 const fmt = (n) => (n == null ? '–' : Math.round(n).toLocaleString('hu-HU') + ' Ft');
 const fmtQty = (n, unit) => (unit === 'kg' ? n.toFixed(3).replace(/\.?0+$/, '') : n) + ' ' + unit;
@@ -142,17 +202,21 @@ async function api(path, opts = {}) {
   return data;
 }
 
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 function spark(values) {
-  if (!values || values.length < 2) return '<svg class="spark" viewBox="0 0 100 42"></svg>';
+  if (!values || values.length < 2) return '<svg class="spark" viewBox="0 0 100 40"></svg>';
   const min = Math.min(...values), max = Math.max(...values);
   const range = max - min || 1;
   const pts = values.map((v, i) => {
     const x = (i / (values.length - 1)) * 100;
-    const y = 38 - ((v - min) / range) * 34;
+    const y = 36 - ((v - min) / range) * 32;
     return x.toFixed(1) + ',' + y.toFixed(1);
   }).join(' ');
   const last = values[values.length - 1] > values[values.length - 2] ? '#f87171' : '#34d399';
-  return `<svg class="spark" viewBox="0 0 100 42" preserveAspectRatio="none">
+  return `<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none">
     <polyline fill="none" stroke="${last}" stroke-width="2" points="${pts}" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
@@ -163,81 +227,95 @@ function changeBadge(p) {
   return `<span class="badge ${cls}">${arrow} ${p.change_pct > 0 ? '+' : ''}${p.change_pct}%</span>`;
 }
 
-function render() {
-  const q = $('q').value.trim().toLowerCase();
-  const sort = $('sort').value;
-  let list = products.filter(p => p.name.toLowerCase().includes(q));
-  if (sort === 'change') list.sort((a, b) => Math.abs(b.change_pct || 0) - Math.abs(a.change_pct || 0));
-  else if (sort === 'stock') list.sort((a, b) => b.stock - a.stock);
-  else list.sort((a, b) => a.name.localeCompare(b.name, 'hu'));
+function locationName(p) {
+  return p.location ? escapeHtml(p.location) : 'nincs hely';
+}
 
-  $('grid').innerHTML = list.map(p => `
-    <div class="card ${p.alert ? 'alert' : ''}" data-id="${p.id}">
-      <div class="row"><h3>🛒 ${escapeHtml(p.name)}</h3>${changeBadge(p)}</div>
-      ${p.note ? `<div class="muted" style="white-space:pre-wrap">${escapeHtml(p.note)}</div>` : ''}
+function cardHtml(p) {
+  return `
+    <div class="card ${p.alert ? 'alert' : ''} ${p.stock > 0 ? '' : 'no-stock'}" data-id="${p.id}">
+      <div class="row">
+        <h3>🛒 ${escapeHtml(p.name)}</h3>
+        ${changeBadge(p)}
+      </div>
+      <div><button class="pill" data-act="detail" data-id="${p.id}" title="Hely módosítása">📍 ${locationName(p)}</button></div>
+      ${p.note ? `<div class="note">${escapeHtml(p.note)}</div>` : ''}
       <div class="row">
         <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}${p.prev_price ? ' · előző ' + fmt(p.prev_price) : ''}</div></div>
-        <div class="stock" style="text-align:right">Készlet<br><b>${fmtQty(p.stock, p.unit)}</b></div>
+        <div class="stock">Készlet<b>${fmtQty(p.stock, p.unit)}</b></div>
       </div>
       ${spark(p.history)}
-      <div class="row">
+      <div class="card-actions">
         <span class="muted">${p.last_date ? 'utoljára: ' + p.last_date : ''}</span>
-        <span>
+        <span class="buttons">
           <button class="ghost small" data-act="consume" data-id="${p.id}">−1</button>
           <button class="ghost small" data-act="detail" data-id="${p.id}">Részletek</button>
         </span>
       </div>
-    </div>`).join('');
+    </div>`;
+}
+
+function chipsHtml() {
+  const count = (fn) => products.filter(fn).length;
+  const chips = [`<button class="chip ${locFilter === 'all' ? 'on' : ''}" data-filter="all">Mind<span>${products.length}</span></button>`];
+  locations.forEach(l => {
+    const n = count(p => String(p.location_id) === String(l.id));
+    chips.push(`<button class="chip ${locFilter === String(l.id) ? 'on' : ''}" data-filter="${l.id}">${escapeHtml(l.name)}<span>${n}</span></button>`);
+  });
+  const none = count(p => p.location_id == null);
+  if (none) chips.push(`<button class="chip ${locFilter === 'none' ? 'on' : ''}" data-filter="none">Nincs hely<span>${none}</span></button>`);
+  $('chips').innerHTML = chips.join('');
+}
+
+function render() {
+  const q = $('q').value.trim().toLowerCase();
+  const sort = $('sort').value;
+  let list = products.filter(p => p.name.toLowerCase().includes(q));
+  if (locFilter === 'none') list = list.filter(p => p.location_id == null);
+  else if (locFilter !== 'all') list = list.filter(p => String(p.location_id) === locFilter);
+
+  const sorter = (a, b) => {
+    if (sort === 'change') return Math.abs(b.change_pct || 0) - Math.abs(a.change_pct || 0);
+    if (sort === 'stock') return b.stock - a.stock;
+    return a.name.localeCompare(b.name, 'hu');
+  };
+
+  let html = '';
+  if (locFilter === 'all') {
+    // csoportosítás helyenként (a helyek sorrendjében), a hely nélküliek a végén
+    const groups = locations.map(l => ({ title: l.name, items: list.filter(p => String(p.location_id) === String(l.id)) }));
+    groups.push({ title: 'Nincs hely', items: list.filter(p => p.location_id == null) });
+    groups.forEach(g => {
+      if (!g.items.length) return;
+      g.items.sort(sorter);
+      html += `<div class="group">📍 ${escapeHtml(g.title)} <small>${g.items.length} tétel</small></div>`;
+      html += `<div class="grid">${g.items.map(cardHtml).join('')}</div>`;
+    });
+  } else {
+    list.sort(sorter);
+    html = `<div class="grid">${list.map(cardHtml).join('')}</div>`;
+  }
+  $('grid').innerHTML = html;
 
   $('empty').style.display = products.length ? 'none' : 'block';
   $('stProducts').textContent = products.length;
   $('stAlerts').textContent = products.filter(p => p.alert).length;
   $('stStock').textContent = products.filter(p => p.stock > 0).length;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  chipsHtml();
 }
 
 async function load() {
-  products = await api('api/products');
+  [products, locations] = await Promise.all([api('api/products'), api('api/locations')]);
+  // ha a kiválasztott hely időközben törlődött, vissza az összesre
+  if (/^\d+$/.test(locFilter) && !locations.some(l => String(l.id) === locFilter)) locFilter = 'all';
   render();
   const receipts = await api('api/receipts');
   $('receipts').innerHTML = receipts.map(r => `
     <div class="item">
       <span>${r.receipt_date || '?'} · ${fmt(r.total)} · ${r.items} tétel</span>
-      <button class="ghost small" data-act="delReceipt" data-id="${r.id}">Törlés</button>
+      <button class="danger small" data-act="delReceipt" data-id="${r.id}">Törlés</button>
     </div>`).join('') || '<div class="muted">Még nincs blokk.</div>';
 }
-
-document.addEventListener('click', async (e) => {
-  const btn = e.target.closest('[data-act]');
-  if (!btn) return;
-  const id = btn.dataset.id;
-  const act = btn.dataset.act;
-  if (act === 'consume') {
-    await api(`api/products/${id}/consume`, { method: 'POST', body: JSON.stringify({ amount: 1 }) });
-    await load();
-  } else if (act === 'detail') {
-    openDetail(id);
-  } else if (act === 'delReceipt') {
-    if (!confirm('Törlöd ezt a blokkot? A készlet visszaáll.')) return;
-    await api(`api/receipts/${id}`, { method: 'DELETE' });
-    await load();
-  } else if (act === 'saveProduct') {
-    await saveEdit(() => api(`api/products/${id}`, { method: 'PATCH', body: JSON.stringify({
-      name: $('eName').value,
-      unit: $('eUnit').value,
-      stock: parseFloat($('eStock').value),
-      note: $('eNote').value,
-    }) }), id);
-  } else if (act === 'savePurchase') {
-    const row = btn.closest('.item');
-    const qty = parseFloat(row.querySelector('[data-f="qty"]').value);
-    const unit_price = parseFloat(row.querySelector('[data-f="unit_price"]').value);
-    await saveEdit(() => api(`api/purchases/${id}`, { method: 'PATCH', body: JSON.stringify({ qty, unit_price }) }), btn.dataset.pid);
-  }
-});
 
 async function saveEdit(action, productId) {
   try {
@@ -260,29 +338,40 @@ async function openDetail(id) {
     return alert(err.message);
   }
   $('dTitle').textContent = p.name;
+  const locOptions = ['<option value="">— nincs hely —</option>']
+    .concat(locations.map(l => `<option value="${l.id}" ${p.location_id === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`))
+    .join('');
   const rows = purchases.map(b => `
-    <div class="item" style="flex-wrap:wrap;gap:8px">
+    <div class="item">
       <span class="muted" style="min-width:86px">${b.date || '?'}</span>
-      <label class="muted">mennyiség <input type="number" step="0.001" min="0.001" value="${b.qty}" data-f="qty" style="width:90px"></label>
-      <label class="muted">egységár <input type="number" step="1" min="0" value="${Math.round(b.unit_price)}" data-f="unit_price" style="width:100px"></label>
+      <label class="muted">mennyiség <input type="number" step="0.001" min="0.001" value="${b.qty}" data-f="qty"></label>
+      <label class="muted">egységár <input type="number" step="1" min="0" value="${Math.round(b.unit_price)}" data-f="unit_price"></label>
       <button class="ghost small" data-act="savePurchase" data-id="${b.id}" data-pid="${p.id}">Mentés</button>
     </div>`).join('');
   $('dBody').innerHTML = `
-    <div class="row" style="margin-bottom:10px">
+    <div class="row" style="margin-bottom:8px">
       <div><div class="price">${fmt(p.last_price)}</div><div class="unit">/ ${p.unit}</div></div>
       <div>${changeBadge(p)}</div>
     </div>
     ${spark(p.history)}
+
+    <h2 class="section">Hely</h2>
+    <div class="row">
+      <select id="eLoc" style="flex:1">${locOptions}</select>
+      <button class="small" data-act="saveLocation" data-id="${p.id}">Hely mentése</button>
+    </div>
+
     <h2 class="section">Termék</h2>
-    <label class="muted">Név</label>
-    <input id="eName" value="${escapeHtml(p.name)}" style="width:100%">
-    <label class="muted" style="display:block;margin-top:10px">Megjegyzés (mit jelent a blokkon szereplő rövid név?)</label>
-    <textarea id="eNote" style="min-height:70px;font-family:inherit;font-size:14px;width:100%" placeholder="pl. PARENYICA FÜST = füstölt parizer, 500 g-os">${escapeHtml(p.note || '')}</textarea>
-    <div class="row" style="margin-top:10px;justify-content:flex-start;gap:16px;flex-wrap:wrap">
-      <label class="muted">Egység <select id="eUnit"><option value="db">db</option><option value="kg">kg</option></select></label>
-      <label class="muted">Készlet <input id="eStock" type="number" step="0.001" min="0" value="${p.stock}" style="width:120px"></label>
+    <label>Név</label>
+    <input id="eName" value="${escapeHtml(p.name)}">
+    <label>Megjegyzés (mit jelent a blokkon szereplő rövid név?)</label>
+    <textarea id="eNote" style="min-height:70px;font-family:inherit;font-size:14px" placeholder="pl. PARENYICA FÜST = füstölt parizer, 500 g-os">${escapeHtml(p.note || '')}</textarea>
+    <div class="fieldrow">
+      <div><label>Egység</label><select id="eUnit"><option value="db">db</option><option value="kg">kg</option></select></div>
+      <div><label>Készlet</label><input id="eStock" type="number" step="0.001" min="0" value="${p.stock}"></div>
     </div>
     <div class="actions"><button data-act="saveProduct" data-id="${p.id}">Termék mentése</button></div>
+
     <h2 class="section">Vásárlások</h2>
     <div class="list">${rows || '<div class="muted">Nincs vásárlás.</div>'}</div>
     <div id="editMsg"></div>`;
@@ -290,9 +379,98 @@ async function openDetail(id) {
   $('detail').classList.add('open');
 }
 
+function renderLocations() {
+  const counts = (id) => products.filter(p => String(p.location_id) === String(id)).length;
+  $('locList').innerHTML = locations.map(l => `
+    <div class="item">
+      <span>📍 ${escapeHtml(l.name)} <span class="muted">· ${counts(l.id)} termék</span></span>
+      <button class="danger small" data-act="delLocation" data-id="${l.id}">Törlés</button>
+    </div>`).join('') || '<div class="muted">Még nincs hely.</div>';
+}
+
+async function openLocations() {
+  $('locMsg').innerHTML = '';
+  renderLocations();
+  $('locs').classList.add('open');
+  $('newLoc').focus();
+}
+
+async function addLocation() {
+  const name = $('newLoc').value.trim();
+  if (!name) return;
+  try {
+    await api('api/locations', { method: 'POST', body: JSON.stringify({ name }) });
+    $('newLoc').value = '';
+    $('locMsg').innerHTML = '<div class="msg ok">Hozzáadva.</div>';
+    await load();
+    renderLocations();
+  } catch (err) {
+    $('locMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function deleteLocation(id) {
+  const loc = locations.find(l => String(l.id) === String(id));
+  if (!loc) return;
+  if (!confirm(`Törlöd a(z) „${loc.name}” helyet? A termékek helye üres lesz, a termékek megmaradnak.`)) return;
+  try {
+    await api(`api/locations/${id}`, { method: 'DELETE' });
+    $('locMsg').innerHTML = '<div class="msg ok">Törölve.</div>';
+    await load();
+    renderLocations();
+  } catch (err) {
+    $('locMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+document.addEventListener('click', async (e) => {
+  const chip = e.target.closest('[data-filter]');
+  if (chip) {
+    locFilter = chip.dataset.filter;
+    render();
+    return;
+  }
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const act = btn.dataset.act;
+  if (act === 'consume') {
+    await api(`api/products/${id}/consume`, { method: 'POST', body: JSON.stringify({ amount: 1 }) });
+    await load();
+  } else if (act === 'detail') {
+    openDetail(id);
+  } else if (act === 'openLocations') {
+    openLocations();
+  } else if (act === 'delLocation') {
+    deleteLocation(id);
+  } else if (act === 'delReceipt') {
+    if (!confirm('Törlöd ezt a blokkot? A készlet visszaáll.')) return;
+    await api(`api/receipts/${id}`, { method: 'DELETE' });
+    await load();
+  } else if (act === 'saveLocation') {
+    const val = $('eLoc').value;
+    await saveEdit(() => api(`api/products/${id}/location`, { method: 'PUT', body: JSON.stringify({ location_id: val ? Number(val) : null }) }), id);
+  } else if (act === 'saveProduct') {
+    await saveEdit(() => api(`api/products/${id}`, { method: 'PATCH', body: JSON.stringify({
+      name: $('eName').value,
+      unit: $('eUnit').value,
+      stock: parseFloat($('eStock').value),
+      note: $('eNote').value,
+    }) }), id);
+  } else if (act === 'savePurchase') {
+    const row = btn.closest('.item');
+    const qty = parseFloat(row.querySelector('[data-f="qty"]').value);
+    const unit_price = parseFloat(row.querySelector('[data-f="unit_price"]').value);
+    await saveEdit(() => api(`api/purchases/${id}`, { method: 'PATCH', body: JSON.stringify({ qty, unit_price }) }), btn.dataset.pid);
+  }
+});
+
 $('openPaste').onclick = () => { $('paste').classList.add('open'); $('pasteMsg').innerHTML = ''; $('pasteText').focus(); };
 $('cancelPaste').onclick = () => $('paste').classList.remove('open');
 $('closeDetail').onclick = () => $('detail').classList.remove('open');
+$('closeLocs').onclick = () => $('locs').classList.remove('open');
+$('addLoc').onclick = addLocation;
+$('newLoc').addEventListener('keydown', (e) => { if (e.key === 'Enter') addLocation(); });
 
 async function submitPaste(force = false) {
   const text = $('pasteText').value;

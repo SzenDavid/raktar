@@ -1,3 +1,4 @@
+import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
@@ -169,6 +170,65 @@ def edit_purchase(purchase_id: int, body: PurchaseIn):
     try:
         if not db.update_purchase(conn, purchase_id, qty=body.qty, unit_price=body.unit_price):
             raise HTTPException(404, "Nincs ilyen tétel.")
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+class LocationIn(BaseModel):
+    name: str
+
+
+class ProductLocationIn(BaseModel):
+    location_id: int | None = None  # null = nincs hely megadva
+
+
+@app.get("/api/locations")
+def locations():
+    conn = db.connect()
+    try:
+        return db.list_locations(conn)
+    finally:
+        conn.close()
+
+
+@app.post("/api/locations")
+def create_location(body: LocationIn):
+    name = body.name.strip()
+    if not name or len(name) > 40:
+        raise HTTPException(400, "A hely neve 1-40 karakter legyen.")
+    conn = db.connect()
+    try:
+        try:
+            return {"id": db.add_location(conn, name)}
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Ilyen nevű hely már van.")
+    finally:
+        conn.close()
+
+
+@app.delete("/api/locations/{location_id}")
+def remove_location(location_id: int):
+    conn = db.connect()
+    try:
+        if not db.delete_location(conn, location_id):
+            raise HTTPException(404, "Nincs ilyen hely.")
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.put("/api/products/{product_id}/location")
+def set_location(product_id: int, body: ProductLocationIn):
+    conn = db.connect()
+    try:
+        if not db.get_product(conn, product_id):
+            raise HTTPException(404, "Nincs ilyen termék.")
+        if body.location_id is not None and conn.execute(
+            "SELECT 1 FROM locations WHERE id = ?", (body.location_id,)
+        ).fetchone() is None:
+            raise HTTPException(404, "Nincs ilyen hely.")
+        db.set_product_location(conn, product_id, body.location_id)
         return {"ok": True}
     finally:
         conn.close()
