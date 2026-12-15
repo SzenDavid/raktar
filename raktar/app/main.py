@@ -411,7 +411,11 @@ def set_location(product_id: int, body: ProductLocationIn):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    # a Companion app WebView-ja ne tartsa meg a régi felületet frissítés után
+    return FileResponse(
+        STATIC / "index.html",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
+    )
 
 
 @app.middleware("http")
