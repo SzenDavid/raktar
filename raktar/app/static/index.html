@@ -90,7 +90,14 @@
   .modal { position: fixed; inset: 0; background: rgba(5,8,14,.72); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
   .modal.open { display: flex; }
   .sheet { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 18px; width: min(640px, 100%); max-height: 90vh; overflow: auto; }
-  .sheet h2 { margin: 0 0 10px; font-size: 18px; }
+  .sheet { position: relative; }
+  .sheet h2 { margin: 0 0 10px; font-size: 18px; padding-right: 44px; }
+  .xbtn {
+    position: absolute; top: 12px; right: 12px; z-index: 2; width: 36px; height: 36px; min-height: 0;
+    padding: 0; border-radius: 50%; background: var(--card2); color: var(--text); border: 1px solid var(--line);
+    font-size: 16px; font-weight: 500; display: flex; align-items: center; justify-content: center;
+  }
+  .xbtn:hover { border-color: var(--accent2); }
   .sheet label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   .sheet input, .sheet select, .sheet textarea { width: 100%; }
   textarea { width: 100%; min-height: 240px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
@@ -188,6 +195,7 @@
 
 <div id="paste" class="modal">
   <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2>Lidl blokk beillesztése</h2>
     <p class="muted">Tölts fel egy képet (PNG/JPG) a blokkról, vagy másold be a szöveget. Képnél a felismert szöveget ellenőrizd, javítsd, és utána kattints a feldolgozásra.</p>
     <div class="row" style="margin-bottom:10px">
@@ -205,6 +213,7 @@
 
 <div id="detail" class="modal">
   <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2 id="dTitle"></h2>
     <div id="dBody"></div>
     <div class="actions"><button class="ghost" id="closeDetail">Bezárás</button></div>
@@ -213,6 +222,7 @@
 
 <div id="shop" class="modal">
   <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2>Bevásárlólista</h2>
     <p class="muted">Azok a termékek, amelyek a minimum alá estek. A szám a hiányzó mennyiség.</p>
     <div id="shopList" class="list"></div>
@@ -227,6 +237,7 @@
 
 <div id="stats" class="modal">
   <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2>Statisztika</h2>
     <h2 class="section">Hamarosan lejár (7 nap)</h2>
     <div id="statExpiring" class="list"></div>
@@ -240,6 +251,7 @@
 
 <div id="maint" class="modal">
   <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2>Mentés és visszaállítás</h2>
     <p class="muted">A mentés az egész adatbázis (termékek, blokkok, helyek, aliasok). Visszaállításkor a jelenlegi adatok előbb külön fájlba mentődnek.</p>
     <div class="actions" style="justify-content:flex-start;margin-top:4px">
@@ -257,6 +269,7 @@
 
 <div id="locs" class="modal">
   <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2>Tárolási helyek</h2>
     <p class="muted">Add hozzá a saját helyeidet (pl. Pince, Kamra, Erkély). A törölt hely termékei megmaradnak, csak a hely üres lesz.</p>
     <div id="locList" class="list"></div>
@@ -559,6 +572,8 @@ async function deleteLocation(id) {
 }
 
 document.addEventListener('click', async (e) => {
+  const closeBtn = e.target.closest('[data-close]');
+  if (closeBtn) { closeBtn.closest('.modal').classList.remove('open'); return; }
   const chip = e.target.closest('[data-filter]');
   if (chip) {
     locFilter = chip.dataset.filter;
