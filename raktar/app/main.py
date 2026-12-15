@@ -8,7 +8,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
-import images
 from parser import parse_receipt
 
 STATIC = Path(__file__).parent / "static"
@@ -112,68 +111,6 @@ def remove_receipt(receipt_id: int):
         if not db.delete_receipt(conn, receipt_id):
             raise HTTPException(404, "Nincs ilyen blokk.")
         return {"ok": True}
-    finally:
-        conn.close()
-
-
-class ImageIn(BaseModel):
-    url: str | None = None  # ha megadjuk, kézi URL-t mentünk, különben keresünk
-
-
-def _find_image(name: str):
-    try:
-        return images.lookup(name)
-    except images.TempError as e:  # OFF túlterhelt / korlátozva
-        raise HTTPException(503, str(e))
-    except Exception as e:  # hálózati hiba, rossz válasz stb.
-        raise HTTPException(502, f"Képkeresés nem sikerült: {e}")
-
-
-@app.post("/api/products/{product_id}/image")
-def set_product_image(product_id: int, body: ImageIn):
-    conn = db.connect()
-    try:
-        product = db.get_product(conn, product_id)
-        if not product:
-            raise HTTPException(404, "Nincs ilyen termék.")
-        if body.url:
-            db.set_image(conn, product_id, body.url, "kézi")
-            return {"image_url": body.url, "image_match": "kézi"}
-        found = _find_image(product["name"])
-        if not found:
-            return JSONResponse(status_code=404, content={"detail": "Nem találtam képet ehhez a termékhez."})
-        url, match = found
-        db.set_image(conn, product_id, url, match)
-        return {"image_url": url, "image_match": match}
-    finally:
-        conn.close()
-
-
-@app.post("/api/images/lookup-missing")
-def lookup_missing(limit: int = 15):
-    """Azoknak a termékeknek keres képet, amelyeknek még nincs."""
-    conn = db.connect()
-    try:
-        todo = db.products_without_image(conn, limit)
-        found = 0
-        checked = 0
-        stopped = False
-        for p in todo:
-            try:
-                res = images.lookup(p["name"])
-            except images.TempError:
-                stopped = True  # OFF most nem válaszol: nem írunk jelölést, a többit majd legközelebb
-                break
-            except Exception:
-                continue  # átmeneti hiba: a termék marad „kép nélkül”, legközelebb újra próbáljuk
-            checked += 1
-            if res:
-                db.set_image(conn, p["id"], res[0], res[1])
-                found += 1
-            else:
-                # üres értéket írunk, hogy ne próbálkozzunk újra minden alkalommal
-                db.set_image(conn, p["id"], "", None)
-        return {"checked": checked, "found": found, "stopped": stopped}
     finally:
         conn.close()
 
