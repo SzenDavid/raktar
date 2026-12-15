@@ -1,17 +1,26 @@
+import json
+import os
+import shutil
 import sqlite3
 import subprocess
 import tempfile
+import urllib.error
+import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 import db
 from parser import parse_receipt
 
 STATIC = Path(__file__).parent / "static"
+OPTIONS_FILE = Path(os.environ.get("OPTIONS_FILE", "/data/options.json"))
+MAX_RESTORE_BYTES = 100 * 1024 * 1024
 app = FastAPI(title="Raktár")
 
 
@@ -89,11 +98,117 @@ def products():
 
 @app.post("/api/products/{product_id}/consume")
 def consume(product_id: int, body: ConsumeIn):
+    if body.amount <= 0:
+        raise HTTPException(400, "A mennyiségnek pozitívnak kell lennie.")
     conn = db.connect()
     try:
+        if not db.get_product(conn, product_id):
+            raise HTTPException(404, "Nincs ilyen termék.")
         return {"stock": db.consume(conn, product_id, body.amount)}
     finally:
         conn.close()
+
+
+@app.get("/api/shopping")
+def shopping():
+    conn = db.connect()
+    try:
+        return db.shopping_list(conn)
+    finally:
+        conn.close()
+
+
+def _ha_todo_entity() -> str:
+    try:
+        return (json.loads(OPTIONS_FILE.read_text()).get("todo_entity") or "").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+class ShoppingTodoIn(BaseModel):
+    items: list[str]
+
+
+@app.post("/api/shopping/todo")
+def shopping_to_ha(body: ShoppingTodoIn):
+    """A bevásárlólista tételeit beírja egy Home Assistant teendő-listába (todo.* entitás),
+    az add-on beállításában megadott entitásba."""
+    entity = _ha_todo_entity()
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    if not entity:
+        raise HTTPException(400, "Nincs beállítva teendő-lista (add-on beállítás: todo_entity).")
+    if not token:
+        raise HTTPException(503, "A Home Assistant elérése nem elérhető ebben a környezetben.")
+    sent = 0
+    for item in body.items:
+        req = urllib.request.Request(
+            "http://supervisor/core/api/services/todo/add_item",
+            data=json.dumps({"entity_id": entity, "item": item[:250]}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15):
+                sent += 1
+        except urllib.error.URLError as e:
+            raise HTTPException(502, f"Nem sikerült a teendő-listába írni ({sent} elem ment el): {e}")
+    return {"sent": sent}
+
+
+@app.get("/api/backup")
+def backup():
+    """Az adatbázis teljes másolata letöltésre (SQLite biztonságos mentéssel)."""
+    conn = db.connect()
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+    tmp.close()
+    try:
+        dst = sqlite3.connect(tmp.name)
+        try:
+            conn.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        conn.close()
+    name = f"raktar-mentes-{datetime.now():%Y%m%d-%H%M}.db"
+    return FileResponse(
+        tmp.name, filename=name, media_type="application/octet-stream",
+        background=BackgroundTask(os.unlink, tmp.name),
+    )
+
+
+@app.post("/api/restore")
+async def restore(file: UploadFile = File(...)):
+    """Mentésből visszaállítás. Előbb ellenőrzi a fájlt, a jelenlegi adatbázist pedig
+    külön fájlba menti, így a visszaállítás sem törli véglegesen az aktuális adatokat."""
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Üres fájl.")
+    if len(data) > MAX_RESTORE_BYTES:
+        raise HTTPException(413, "A mentés túl nagy.")
+    db_path = db.DB_PATH
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    staged = db_path.parent / "restore-staging.db"
+    staged.write_bytes(data)
+    try:
+        check = sqlite3.connect(staged)
+        try:
+            names = {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            check.close()
+        needed = {"receipts", "products", "purchases", "locations"}
+        if not needed <= names or integrity != "ok":
+            raise HTTPException(400, "Ez nem egy érvényes Raktár-mentés.")
+        if db_path.exists():
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            shutil.copy2(db_path, db_path.parent / f"raktar-elotte-{stamp}.db")
+        os.replace(staged, db_path)
+    except sqlite3.DatabaseError:
+        raise HTTPException(400, "Ez nem egy érvényes Raktár-mentés.")
+    finally:
+        if staged.exists():
+            staged.unlink()
+    return {"ok": True}
 
 
 @app.get("/api/receipts")
@@ -121,6 +236,11 @@ class ProductIn(BaseModel):
     unit: str | None = None
     stock: float | None = None
     note: str | None = None  # a blokk rövid nevének magyarázata, üres szöveg törli
+    min_stock: float | None = None  # 0 = nincs minimum, nem kerül a bevásárlólistára
+
+
+class MergeIn(BaseModel):
+    into: int  # a cél-termék azonosítója, ebbe kerül a jelenlegi termék
 
 
 class PurchaseIn(BaseModel):
@@ -136,6 +256,8 @@ def edit_product(product_id: int, body: ProductIn):
         raise HTTPException(400, "Az egység csak db vagy kg lehet.")
     if body.stock is not None and body.stock < 0:
         raise HTTPException(400, "A készlet nem lehet negatív.")
+    if body.min_stock is not None and body.min_stock < 0:
+        raise HTTPException(400, "A minimum készlet nem lehet negatív.")
     conn = db.connect()
     try:
         if not db.get_product(conn, product_id):
@@ -145,8 +267,23 @@ def edit_product(product_id: int, body: ProductIn):
             name=body.name.strip() if body.name is not None else None,
             unit=body.unit, stock=body.stock,
             note=body.note.strip() if body.note is not None else None,
+            min_stock=body.min_stock,
         )
         return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.post("/api/products/{product_id}/merge")
+def merge_product(product_id: int, body: MergeIn):
+    conn = db.connect()
+    try:
+        db.merge_products(conn, product_id, body.into)
+        return {"ok": True}
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     finally:
         conn.close()
 

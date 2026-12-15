@@ -154,6 +154,8 @@
   <h1>🧾 <span>Raktár</span></h1>
   <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
   <button class="ghost" data-act="openLocations">📍 Helyek</button>
+  <button class="ghost" data-act="openShopping">🛒 Lista</button>
+  <button class="ghost" data-act="openMaint">⚙ Mentés</button>
   <button id="openPaste">+ Blokk</button>
 </header>
 
@@ -202,6 +204,37 @@
     <h2 id="dTitle"></h2>
     <div id="dBody"></div>
     <div class="actions"><button class="ghost" id="closeDetail">Bezárás</button></div>
+  </div>
+</div>
+
+<div id="shop" class="modal">
+  <div class="sheet">
+    <h2>Bevásárlólista</h2>
+    <p class="muted">Azok a termékek, amelyek a minimum alá estek. A szám a hiányzó mennyiség.</p>
+    <div id="shopList" class="list"></div>
+    <div id="shopMsg"></div>
+    <div class="actions">
+      <button class="ghost" id="shopCopy">Másolás szövegként</button>
+      <button class="ghost" id="shopTodo">Küldés a HA teendő-listába</button>
+      <button class="ghost" id="closeShop">Bezárás</button>
+    </div>
+  </div>
+</div>
+
+<div id="maint" class="modal">
+  <div class="sheet">
+    <h2>Mentés és visszaállítás</h2>
+    <p class="muted">A mentés az egész adatbázis (termékek, blokkok, helyek, aliasok). Visszaállításkor a jelenlegi adatok előbb külön fájlba mentődnek.</p>
+    <div class="actions" style="justify-content:flex-start;margin-top:4px">
+      <button id="backupBtn">Mentés letöltése</button>
+    </div>
+    <h2 class="section">Visszaállítás mentésből</h2>
+    <input type="file" id="restoreFile" accept=".db,application/octet-stream">
+    <div class="actions" style="justify-content:flex-start">
+      <button class="danger" id="restoreBtn">Visszaállítás</button>
+    </div>
+    <div id="maintMsg"></div>
+    <div class="actions"><button class="ghost" id="closeMaint">Bezárás</button></div>
   </div>
 </div>
 
@@ -401,6 +434,10 @@ async function openDetail(id) {
   const locOptions = ['<option value="">— nincs hely —</option>']
     .concat(locations.map(l => `<option value="${l.id}" ${p.location_id === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`))
     .join('');
+  const mergeOptions = products
+    .filter(x => x.id !== p.id && x.unit === p.unit)
+    .sort((a, b) => a.name.localeCompare(b.name, 'hu'))
+    .map(x => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join('');
   const rows = purchases.map(b => `
     <div class="item">
       <span class="muted" style="min-width:86px">${b.date || '?'}</span>
@@ -429,11 +466,26 @@ async function openDetail(id) {
     <div class="fieldrow">
       <div><label>Egység</label><select id="eUnit"><option value="db">db</option><option value="kg">kg</option></select></div>
       <div><label>Készlet</label><input id="eStock" type="number" step="0.001" min="0" value="${p.stock}"></div>
+      <div><label>Minimum (bevásárlólista)</label><input id="eMin" type="number" step="0.001" min="0" value="${p.min_stock || 0}"></div>
     </div>
     <div class="actions"><button data-act="saveProduct" data-id="${p.id}">Termék mentése</button></div>
 
+    <h2 class="section">Fogyasztás</h2>
+    <div class="row">
+      <input id="cAmount" placeholder="pl. 250 g, 0,5 kg, 2" style="flex:1" autocomplete="off">
+      <button class="small" data-act="consumeCustom" data-id="${p.id}">Levon</button>
+    </div>
+    <div class="muted" style="margin-top:6px">Készlet most: ${fmtQty(p.stock, p.unit)}. Kg terméknél a gramm is megadható.</div>
+
     <h2 class="section">Vásárlások</h2>
     <div class="list">${rows || '<div class="muted">Nincs vásárlás.</div>'}</div>
+
+    <h2 class="section">Összevonás</h2>
+    <p class="muted">Ha ez ugyanaz a termék, mint a kiválasztott, ide olvad: a vásárlások és a készlet a kiválasztotthoz kerül, ez a termék törlődik.</p>
+    <div class="row">
+      <select id="mergeTo" style="flex:1">${mergeOptions || '<option value="">Nincs azonos egységű másik termék</option>'}</select>
+      <button class="danger small" data-act="mergeProduct" data-id="${p.id}">Összevonás</button>
+    </div>
     <div id="editMsg"></div>`;
   $('eUnit').value = p.unit;
   $('detail').classList.add('open');
@@ -501,6 +553,11 @@ document.addEventListener('click', async (e) => {
     openDetail(id);
   } else if (act === 'openLocations') {
     openLocations();
+  } else if (act === 'openShopping') {
+    openShopping().catch(err => alert(err.message));
+  } else if (act === 'openMaint') {
+    $('maintMsg').innerHTML = '';
+    $('maint').classList.add('open');
   } else if (act === 'delLocation') {
     deleteLocation(id);
   } else if (act === 'delReceipt') {
@@ -516,7 +573,29 @@ document.addEventListener('click', async (e) => {
       unit: $('eUnit').value,
       stock: parseFloat($('eStock').value),
       note: $('eNote').value,
+      min_stock: parseFloat($('eMin').value) || 0,
     }) }), id);
+  } else if (act === 'consumeCustom') {
+    const p = products.find(x => String(x.id) === String(id));
+    const amount = parseQty($('cAmount').value, p.unit);
+    if (amount == null) {
+      $('editMsg').innerHTML = '<div class="msg err">Érvénytelen mennyiség. Példák: 250 g, 0,5 kg, 2</div>';
+      return;
+    }
+    await saveEdit(() => api(`api/products/${id}/consume`, { method: 'POST', body: JSON.stringify({ amount }) }), id);
+  } else if (act === 'mergeProduct') {
+    const target = $('mergeTo').value;
+    const p = products.find(x => String(x.id) === String(id));
+    if (!target) return;
+    const targetName = products.find(x => String(x.id) === target)?.name || '';
+    if (!confirm(`„${p.name}” összeolvasztása ebbe: „${targetName}”? A termék törlődik, a vásárlásai és a készlete átkerül.`)) return;
+    try {
+      await api(`api/products/${id}/merge`, { method: 'POST', body: JSON.stringify({ into: Number(target) }) });
+      $('detail').classList.remove('open');
+      await load();
+    } catch (err) {
+      $('editMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+    }
   } else if (act === 'savePurchase') {
     const row = btn.closest('.item');
     const qty = parseFloat(row.querySelector('[data-f="qty"]').value);
@@ -567,6 +646,79 @@ $('ocrBtn').onclick = async () => {
     $('pasteMsg').innerHTML = '<div class="msg ok">Szöveg felismerve. Ellenőrizd a sorokat, aztán kattints a Feldolgozásra.</div>';
   } catch (err) {
     $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+};
+
+// mennyiség értelmezése: "250 g", "0,5 kg", "2" a termék egységében (db vagy kg)
+function parseQty(text, unit) {
+  const m = String(text).trim().replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*(kg|g|db)?$/i);
+  if (!m) return null;
+  let v = parseFloat(m[1]);
+  const u = (m[2] || unit).toLowerCase();
+  if (u === 'g') { if (unit !== 'kg') return null; v /= 1000; }
+  else if (u !== unit) return null;
+  v = Math.round(v * 1000) / 1000;
+  return v > 0 ? v : null;
+}
+
+async function openShopping() {
+  $('shopMsg').innerHTML = '';
+  const list = await api('api/shopping');
+  window._shopList = list;
+  $('shopList').innerHTML = list.map(s => `
+    <div class="item">
+      <span>${escapeHtml(s.name)}</span>
+      <span class="muted">készlet ${fmtQty(s.stock, s.unit)} / min ${fmtQty(s.min_stock, s.unit)}</span>
+      <b>+${fmtQty(s.need, s.unit)}</b>
+    </div>`).join('') || '<div class="muted">Minden termék a minimum felett van.</div>';
+  $('shop').classList.add('open');
+}
+
+function shopItems() {
+  return (window._shopList || []).map(s => `${s.name} (${fmtQty(s.need, s.unit)})`);
+}
+
+$('shopCopy').onclick = async () => {
+  const text = shopItems().join('\n');
+  if (!text) { $('shopMsg').innerHTML = '<div class="msg warn">A lista üres.</div>'; return; }
+  try {
+    await navigator.clipboard.writeText(text);
+    $('shopMsg').innerHTML = '<div class="msg ok">Vágólapra másolva.</div>';
+  } catch (err) {
+    $('shopMsg').innerHTML = `<div class="msg warn">Másolás nem sikerült, a szöveg:<br>${escapeHtml(text).replace(/\n/g, '<br>')}</div>`;
+  }
+};
+
+$('shopTodo').onclick = async () => {
+  const items = shopItems();
+  if (!items.length) { $('shopMsg').innerHTML = '<div class="msg warn">A lista üres.</div>'; return; }
+  try {
+    const r = await api('api/shopping/todo', { method: 'POST', body: JSON.stringify({ items }) });
+    $('shopMsg').innerHTML = `<div class="msg ok">Elküldve a teendő-listába: ${r.sent} tétel.</div>`;
+  } catch (err) {
+    $('shopMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+};
+
+$('closeShop').onclick = () => $('shop').classList.remove('open');
+$('closeMaint').onclick = () => $('maint').classList.remove('open');
+
+$('backupBtn').onclick = () => { window.location.href = 'api/backup'; };
+
+$('restoreBtn').onclick = async () => {
+  const file = $('restoreFile').files[0];
+  if (!file) { $('maintMsg').innerHTML = '<div class="msg warn">Előbb válassz ki egy mentést.</div>'; return; }
+  if (!confirm('Visszaállítod a mentést? A jelenlegi adatok előbb külön fájlba mentődnek.')) return;
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const res = await fetch('api/restore', { method: 'POST', body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    $('maintMsg').innerHTML = '<div class="msg ok">Visszaállítva.</div>';
+    await load();
+  } catch (err) {
+    $('maintMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
   }
 };
 

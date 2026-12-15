@@ -1,4 +1,5 @@
 """SQLite tárolás: blokkok, tételek (vásárlások), termékek és készlet."""
+import math
 import re
 import sqlite3
 from datetime import date
@@ -63,6 +64,10 @@ def connect() -> sqlite3.Connection:
         # első alkalommal: a hely-oszlop és az alap helyek létrejönnek; később a felhasználó bővítheti
         conn.execute("ALTER TABLE products ADD COLUMN location_id INTEGER REFERENCES locations(id)")
         conn.executemany("INSERT OR IGNORE INTO locations (name) VALUES (?)", [(n,) for n in DEFAULT_LOCATIONS])
+        conn.commit()
+    if "min_stock" not in cols:
+        # minimum készlet: ez alá esve a tétel a bevásárlólistára kerül (0 = nincs lista)
+        conn.execute("ALTER TABLE products ADD COLUMN min_stock REAL NOT NULL DEFAULT 0")
         conn.commit()
     return conn
 
@@ -198,6 +203,7 @@ def list_products(conn, alert_pct: float = 5.0):
             "last_date": hist[-1]["date"] if hist else None,
             "history": [h["unit_price"] for h in hist[-12:]],
             "note": p["note"],
+            "min_stock": p["min_stock"],
             "location_id": p["location_id"],
             "location": p["location_name"],
         })
@@ -213,9 +219,9 @@ def consume(conn, product_id: int, amount: float) -> float:
     return row["stock"] if row else 0.0
 
 
-def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None) -> None:
-    """Név, egység, készlet és megjegyzés javítása. A kulcs (a blokkokból jövő név) nem változik,
-    így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
+def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None, min_stock=None) -> None:
+    """Név, egység, készlet, megjegyzés és minimum készlet javítása. A kulcs (a blokkokból jövő név)
+    nem változik, így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
     fields, values = [], []
     if name is not None:
         fields.append("name = ?"); values.append(name)
@@ -225,6 +231,8 @@ def update_product(conn, product_id: int, name=None, unit=None, stock=None, note
         fields.append("stock = ?"); values.append(stock)
     if note is not None:
         fields.append("note = ?"); values.append(note)
+    if min_stock is not None:
+        fields.append("min_stock = ?"); values.append(min_stock)
     if fields:
         conn.execute(f"UPDATE products SET {', '.join(fields)} WHERE id = ?", (*values, product_id))
         if name is not None:
@@ -292,4 +300,46 @@ def delete_location(conn, location_id: int) -> bool:
 
 def set_product_location(conn, product_id: int, location_id: int | None) -> None:
     conn.execute("UPDATE products SET location_id = ? WHERE id = ?", (location_id, product_id))
+    conn.commit()
+
+
+def shopping_list(conn):
+    """Ami a minimum alá esett: a hiányzó mennyiség (db egész számra felfelé, kg három tizedesre)."""
+    out = []
+    for r in conn.execute(
+        "SELECT id, name, unit, stock, min_stock FROM products"
+        " WHERE min_stock > 0 AND stock < min_stock ORDER BY name COLLATE NOCASE"
+    ).fetchall():
+        need = r["min_stock"] - r["stock"]
+        need = math.ceil(need - 1e-9) if r["unit"] == "db" else round(need, 3)
+        out.append({
+            "id": r["id"], "name": r["name"], "unit": r["unit"],
+            "stock": round(r["stock"], 3), "min_stock": r["min_stock"], "need": need,
+        })
+    return out
+
+
+def merge_products(conn, source_id: int, target_id: int) -> None:
+    """A forrás-termék vásárlásai, aliasai és készlete a célhoz kerülnek, a forrás törlődik.
+    A forrás neve és blokk-kulcsa aliasként megmarad, így a régi nevű blokkok is a célhoz kerülnek."""
+    if source_id == target_id:
+        raise ValueError("Ugyanazt a terméket nem lehet önmagával összevonni.")
+    src = get_product(conn, source_id)
+    tgt = get_product(conn, target_id)
+    if not src or not tgt:
+        raise LookupError("Nincs ilyen termék.")
+    if src["unit"] != tgt["unit"]:
+        raise ValueError("Eltérő egység (db / kg), ezért nem vonható össze.")
+    conn.execute("UPDATE purchases SET product_id = ? WHERE product_id = ?", (target_id, source_id))
+    conn.execute("UPDATE product_aliases SET product_id = ? WHERE product_id = ?", (target_id, source_id))
+    for alias in {src["key"], re.sub(r"\s+", " ", src["name"].strip()).upper()}:
+        conn.execute("INSERT OR IGNORE INTO product_aliases (key, product_id) VALUES (?, ?)", (alias, target_id))
+    location_id = tgt["location_id"] if tgt["location_id"] is not None else src["location_id"]
+    note = tgt["note"] or src["note"]
+    conn.execute(
+        "UPDATE products SET stock = stock + ?, location_id = ?, note = ?, min_stock = MAX(min_stock, ?)"
+        " WHERE id = ?",
+        (src["stock"], location_id, note, src["min_stock"], target_id),
+    )
+    conn.execute("DELETE FROM products WHERE id = ?", (source_id,))
     conn.commit()

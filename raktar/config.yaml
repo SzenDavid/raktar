@@ -1,5 +1,5 @@
 name: "Raktár"
-version: "0.1.9"
+version: "0.2.0"
 slug: "raktar"
 description: "Bevásárlás-raktár: Lidl blokkok alapján készlet és árfigyelés"
 arch:
@@ -16,3 +16,8 @@ panel_title: Raktár
 panel_admin: false
 map:
   - data:rw
+homeassistant_api: true
+options:
+  todo_entity: ""
+schema:
+  todo_entity: "str?"
