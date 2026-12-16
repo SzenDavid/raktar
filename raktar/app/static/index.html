@@ -87,6 +87,20 @@
   .muted { color: var(--muted); font-size: 12px; }
   .note { white-space: pre-wrap; font-size: 13px; color: var(--muted); background: rgba(255,255,255,.03); border-radius: 10px; padding: 6px 8px; }
   .empty { text-align: center; color: var(--muted); padding: 60px 10px; }
+  /* összecsukható fejléc: görgetéskor a gombsor eltűnik, a logó és a kereső marad */
+  header { display: block; padding: 10px 14px 8px; }
+  .hrow { display: flex; gap: 10px; align-items: center; }
+  .hrow h1 { flex: 0 0 auto; margin-right: 0; }
+  .hrow .search { flex: 1; min-width: 0; }
+  .hbar {
+    display: flex; gap: 8px; overflow-x: auto; margin-top: 10px; padding-bottom: 2px; scrollbar-width: none;
+    max-height: 60px; opacity: 1; transition: max-height .2s ease, opacity .2s ease, margin .2s ease;
+  }
+  .hbar::-webkit-scrollbar { display: none; }
+  .hbar button { flex: 0 0 auto; padding: 8px 12px; font-size: 14px; min-height: 36px; white-space: nowrap; }
+  header.compact { padding: 6px 14px; }
+  header.compact .hbar { max-height: 0; opacity: 0; margin-top: 0; overflow: hidden; pointer-events: none; }
+  header.compact h1 img { height: 30px !important; }
   /* modal */
   .modal { position: fixed; inset: 0; background: rgba(5,8,14,.72); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
   .modal.open { display: flex; }
@@ -162,14 +176,18 @@
 </head>
 <body>
 <header>
-  <h1><img src="static/logo-wide.png" alt="Raktár" height="46" style="display:block;height:46px;width:auto"></h1>
-  <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
+  <div class="hrow">
+    <h1><img src="static/logo-wide.png" alt="Raktár" height="46" style="display:block;height:46px;width:auto"></h1>
+    <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
+  </div>
+  <div class="hbar">
   <button class="ghost" data-act="openLocations">📍 Helyek</button>
   <button class="ghost" data-act="openShopping">🛒 Lista</button>
   <button class="ghost" data-act="openPhoto">📷 Fotó</button>
   <button class="ghost" data-act="openStats">📊 Statisztika</button>
   <button class="ghost" data-act="openMaint">⚙ Mentés</button>
   <button id="openPaste">+ Blokk</button>
+  </div>
 </header>
 
 <main>
@@ -788,6 +806,14 @@ $('shopTodo').onclick = async () => {
 $('closeShop').onclick = () => $('shop').classList.remove('open');
 $('closeStats').onclick = () => $('stats').classList.remove('open');
 $('closePhoto').onclick = () => $('photo').classList.remove('open');
+
+// görgetéskor a fejléc összecsukódik; hiszterézis, hogy ne villogjon a határon
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  const header = document.querySelector('header');
+  if (y > 80) header.classList.add('compact');
+  else if (y < 20) header.classList.remove('compact');
+}, { passive: true });
 
 const SOURCE_LABEL = {
   known: 'Ismert vonalkód: a készlet nő.',
