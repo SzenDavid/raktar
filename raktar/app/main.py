@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -17,6 +18,7 @@ from starlette.background import BackgroundTask
 
 import db
 import ha
+import scan
 from parser import parse_receipt
 
 STATIC = Path(__file__).parent / "static"
@@ -429,6 +431,78 @@ def index():
         STATIC / "index.html",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
     )
+
+
+class ManualIn(BaseModel):
+    name: str
+    unit: str = "db"  # db vagy kg
+    qty: float = 1
+    location_id: int | None = None
+    ean: str | None = None
+    note: str | None = None
+
+
+@app.post("/api/photo/scan")
+async def photo_scan(file: UploadFile = File(...)):
+    """Fotóból javaslat: vonalkód → ismert termék, vagy Open Food Facts név, vagy a csomagolás OCR-ja.
+    Nem ír az adatbázisba, csak javaslatot ad, a felvételt a felhasználó erősíti meg."""
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Üres fájl.")
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(413, "A kép túl nagy.")
+    try:
+        ean = scan.decode_ean(data)
+    except scan.ScanUnavailable as e:
+        raise HTTPException(503, str(e))
+    except Exception:
+        ean = None  # a kép nem olvasható vonalkódként, megyünk tovább OCR-rel
+    conn = db.connect()
+    try:
+        if ean:
+            known = db.find_by_ean(conn, ean)
+            if known is not None:
+                row = db.get_product(conn, known)
+                return {"source": "known", "ean": ean, "product_id": known,
+                        "name": row["name"], "unit": row["unit"], "quantity": ""}
+        suggestion = None
+        if ean:
+            off = scan.lookup_off(ean)
+            if off:
+                suggestion = {"source": "barcode", "ean": ean, "name": off["name"], "quantity": off["quantity"]}
+        if suggestion is None:
+            try:
+                ocr = scan.ocr_package(data)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                raise HTTPException(500, "A kép szövegének felismerése nem sikerült.")
+            suggestion = {"source": "ocr", "ean": ean, "name": ocr["name"], "quantity": ocr["quantity"]}
+        suggestion["product_id"] = db.match_product(conn, re.sub(r"\s+", " ", suggestion["name"]).upper()) \
+            if suggestion["name"] else None
+        suggestion["unit"] = (db.get_product(conn, suggestion["product_id"])["unit"]
+                              if suggestion["product_id"] else "db")
+        return suggestion
+    finally:
+        conn.close()
+
+
+@app.post("/api/stock/manual")
+def stock_manual(body: ManualIn):
+    name = re.sub(r"\s+", " ", body.name).strip()
+    if not name:
+        raise HTTPException(400, "A terméknév kötelező.")
+    if body.unit not in ("db", "kg"):
+        raise HTTPException(400, "Az egység db vagy kg lehet.")
+    if body.qty <= 0:
+        raise HTTPException(400, "A mennyiségnek pozitívnak kell lennie.")
+    conn = db.connect()
+    try:
+        pid = db.add_stock_manual(conn, name, body.unit, body.qty, body.location_id,
+                                  body.ean, (body.note or "").strip() or None)
+        return {"ok": True, "product_id": pid}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        conn.close()
 
 
 @app.middleware("http")

@@ -78,6 +78,10 @@ def connect() -> sqlite3.Connection:
         # a teendő-listára küldéskor a készlet értéke; amíg nem változik, a tétel nem jelenik meg újra
         conn.execute("ALTER TABLE products ADD COLUMN todo_stock REAL")
         conn.commit()
+    if "ean" not in cols:
+        # vonalkód: a legközelebbi fotó már ismert terméket talál
+        conn.execute("ALTER TABLE products ADD COLUMN ean TEXT")
+        conn.commit()
     loc_cols = {r[1] for r in conn.execute("PRAGMA table_info(locations)")}
     if "shelf_days" not in loc_cols:
         # a hely eltarthatósága napokban; az alap helyekre tipikus értékek
@@ -420,6 +424,57 @@ def shopping_list(conn):
             "stock": round(r["stock"], 3), "min_stock": r["min_stock"], "need": need,
         })
     return out
+
+
+def match_product(conn, key: str):
+    """Melyik meglévő termék felel meg a névnek, mellékhatás nélkül (kulcs, alias, írásjel nélküli alak)."""
+    row = conn.execute("SELECT id FROM products WHERE key = ?", (key,)).fetchone()
+    if row:
+        return row["id"]
+    row = conn.execute("SELECT product_id FROM product_aliases WHERE key = ?", (key,)).fetchone()
+    if row:
+        return row["product_id"]
+    canon = _canon(key)
+    if not canon:
+        return None
+    found = {r["id"] for r in conn.execute("SELECT id, key FROM products") if _canon(r["key"]) == canon}
+    found |= {r["product_id"] for r in conn.execute("SELECT product_id, key FROM product_aliases")
+              if _canon(r["key"]) == canon}
+    return found.pop() if len(found) == 1 else None
+
+
+def find_by_ean(conn, ean: str):
+    row = conn.execute("SELECT id FROM products WHERE ean = ?", (ean,)).fetchone()
+    return row["id"] if row else None
+
+
+def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, note) -> int:
+    """Fotóról vagy kézzel felvett készlet: nincs hozzá blokk és ár, csak a készlet nő.
+    Az új termék neve kulcs lesz, a meglévő terméket a név (alias, írásjel nélküli alak) alapján keresi."""
+    key = re.sub(r"\s+", " ", name.strip()).upper()
+    pid = match_product(conn, key)
+    if pid is None:
+        cur = conn.execute("INSERT INTO products (key, name, unit, stock) VALUES (?, ?, ?, 0)", (key, name, unit))
+        pid = cur.lastrowid
+    else:
+        existing = conn.execute("SELECT unit FROM products WHERE id = ?", (pid,)).fetchone()
+        if existing["unit"] != unit:
+            conn.rollback()
+            raise ValueError("A termék egysége eltér (db / kg), ezért nem vehető fel ilyen mennyiségben.")
+    prev = dict(conn.execute(
+        "SELECT stock, expires_on, location_id FROM products WHERE id = ?", (pid,)
+    ).fetchone())
+    conn.execute("UPDATE products SET stock = stock + ? WHERE id = ?", (qty, pid))
+    if location_id is not None:
+        conn.execute("UPDATE products SET location_id = ? WHERE id = ?", (location_id, pid))
+        prev["location_id"] = location_id
+    _apply_expiry(conn, pid, prev, date.today().isoformat())
+    if ean:
+        conn.execute("UPDATE products SET ean = ? WHERE id = ?", (ean, pid))
+    if note:
+        conn.execute("UPDATE products SET note = ? WHERE id = ?", (note, pid))
+    conn.commit()
+    return pid
 
 
 def mark_todo_sent(conn, product_ids: list[int]) -> None:

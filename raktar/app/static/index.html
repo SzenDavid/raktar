@@ -166,6 +166,7 @@
   <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
   <button class="ghost" data-act="openLocations">📍 Helyek</button>
   <button class="ghost" data-act="openShopping">🛒 Lista</button>
+  <button class="ghost" data-act="openPhoto">📷 Fotó</button>
   <button class="ghost" data-act="openStats">📊 Statisztika</button>
   <button class="ghost" data-act="openMaint">⚙ Mentés</button>
   <button id="openPaste">+ Blokk</button>
@@ -233,6 +234,35 @@
       <button class="ghost" id="shopTodo">Küldés a HA teendő-listába</button>
       <button class="ghost" id="closeShop">Bezárás</button>
     </div>
+  </div>
+</div>
+
+<div id="photo" class="modal">
+  <div class="sheet">
+    <button class="xbtn" data-close aria-label="Bezárás">✕</button>
+    <h2>Felvétel fotóról</h2>
+    <p class="muted">Fotózd le a csomagolás vonalkódját, vagy a termék nevét tartalmazó oldalát. A rendszer javaslatot tesz, és csak a jóváhagyás után kerül be a raktárba.</p>
+    <input type="file" id="photoFile" accept="image/*" capture="environment">
+    <div class="actions" style="justify-content:flex-start">
+      <button class="ghost" id="photoScan">Felismerés</button>
+    </div>
+    <div id="photoMsg"></div>
+    <div id="photoForm" style="display:none;margin-top:10px">
+      <div id="photoInfo" class="muted" style="margin-bottom:8px"></div>
+      <label>Név</label>
+      <input id="pName" autocomplete="off">
+      <div class="fieldrow">
+        <div><label>Egység</label><select id="pUnit"><option value="db">db</option><option value="kg">kg</option></select></div>
+        <div><label>Mennyiség</label><input id="pQty" type="number" step="0.001" min="0" value="1"></div>
+        <div><label>Hely</label><select id="pLoc"></select></div>
+      </div>
+      <label>Megjegyzés (pl. csomagolás mérete)</label>
+      <input id="pNote" autocomplete="off">
+      <div class="actions" style="justify-content:flex-start">
+        <button id="pSave">Felvétel a raktárba</button>
+      </div>
+    </div>
+    <div class="actions"><button class="ghost" id="closePhoto">Bezárás</button></div>
   </div>
 </div>
 
@@ -596,6 +626,8 @@ document.addEventListener('click', async (e) => {
     openShopping().catch(err => alert(err.message));
   } else if (act === 'openStats') {
     openStats().catch(err => alert(err.message));
+  } else if (act === 'openPhoto') {
+    openPhoto();
   } else if (act === 'saveShelf') {
     const raw = document.querySelector(`[data-shelf="${id}"]`).value;
     try {
@@ -755,6 +787,73 @@ $('shopTodo').onclick = async () => {
 
 $('closeShop').onclick = () => $('shop').classList.remove('open');
 $('closeStats').onclick = () => $('stats').classList.remove('open');
+$('closePhoto').onclick = () => $('photo').classList.remove('open');
+
+const SOURCE_LABEL = {
+  known: 'Ismert vonalkód: a készlet nő.',
+  barcode: 'Vonalkód alapján (Open Food Facts). Ellenőrizd a nevet.',
+  ocr: 'A csomagolás szövegéből olvasva. A nevet mindenképp ellenőrizd.',
+};
+
+function openPhoto() {
+  $('photoFile').value = '';
+  $('photoMsg').innerHTML = '';
+  $('photoForm').style.display = 'block';
+  $('pName').value = '';
+  $('pQty').value = '1';
+  $('pNote').value = '';
+  $('pUnit').value = 'db';
+  $('pLoc').innerHTML = '<option value="">Nincs hely</option>' +
+    locations.map(l => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+  $('photoInfo').textContent = 'Kézzel is kitölthető: írd be a nevet, és mentsd.';
+  window._pEan = null;
+  $('photo').classList.add('open');
+}
+
+$('photoScan').onclick = async () => {
+  const file = $('photoFile').files[0];
+  if (!file) { $('photoMsg').innerHTML = '<div class="msg warn">Előbb készíts vagy válassz egy fotót.</div>'; return; }
+  const fd = new FormData();
+  fd.append('file', file);
+  $('photoMsg').innerHTML = '<div class="muted">Felismerés…</div>';
+  try {
+    const res = await fetch('api/photo/scan', { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    window._pEan = data.ean || null;
+    $('pName').value = data.name || '';
+    $('pUnit').value = data.unit || 'db';
+    $('pQty').value = '1';
+    $('pNote').value = data.quantity ? `csomagolás: ${data.quantity}` : '';
+    if (data.product_id) $('pLoc').value = '';
+    let info = SOURCE_LABEL[data.source] || '';
+    if (data.product_id) info += ' Már van ilyen termék, a készlet nő.';
+    $('photoInfo').textContent = info;
+    $('photoMsg').innerHTML = '';
+    $('photoForm').style.display = 'block';
+  } catch (err) {
+    $('photoMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+};
+
+$('pSave').onclick = async () => {
+  const name = $('pName').value.trim();
+  const qty = parseFloat(String($('pQty').value).replace(',', '.'));
+  if (!name) { $('photoMsg').innerHTML = '<div class="msg warn">A név kötelező.</div>'; return; }
+  if (!(qty > 0)) { $('photoMsg').innerHTML = '<div class="msg warn">A mennyiség legyen pozitív.</div>'; return; }
+  try {
+    await api('api/stock/manual', { method: 'POST', body: JSON.stringify({
+      name, unit: $('pUnit').value, qty,
+      location_id: $('pLoc').value ? Number($('pLoc').value) : null,
+      ean: window._pEan, note: $('pNote').value,
+    }) });
+    $('photoMsg').innerHTML = `<div class="msg ok">Felvéve: ${escapeHtml(name)}.</div>`;
+    window._pEan = null;
+    await load();
+  } catch (err) {
+    $('photoMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+};
 
 // a kártyán a legkorábbi lejárat jelzése (7 napon belül sárga, lejárt piros)
 function expChip(p) {
