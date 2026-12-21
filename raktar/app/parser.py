@@ -8,10 +8,11 @@ from datetime import date
 
 ITEM_RE = re.compile(r"^(?P<name>.+?)\s+(?P<total>-?\d+(?: \d{3})*)\s+e?[A-Z]\d{2}\s*$")
 QTY_RE = re.compile(
-    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*[*xX×]?\s*(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft"
+    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)[^\d]{0,12}?(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft"
 )
-# OCR gyakran szétszedi a sort: "3,000 db *" és külön sorban "329,00 Ft /db"
-QTY_ONLY_RE = re.compile(r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*[*xX×]?\s*$")
+# OCR gyakran szétszedi a sort: "3,000 db *" és külön sorban "329,00 Ft /db".
+# A szorzójel az OCR-ben más jelnek is látszhat (*, x, idézőjel), ezért bármilyen rövid nem-számjegy jel elfogadott.
+QTY_ONLY_RE = re.compile(r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)[^\d]{0,12}$")
 PRICE_ONLY_RE = re.compile(r"^(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft\b")
 SUM_RE = re.compile(r"^ÖSSZESEN:?\s*(?P<total>\d+(?: \d{3})*)\s*Ft")
 DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
