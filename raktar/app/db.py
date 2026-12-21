@@ -82,6 +82,11 @@ def connect() -> sqlite3.Connection:
         # vonalkód: a legközelebbi fotó már ismert terméket talál
         conn.execute("ALTER TABLE products ADD COLUMN ean TEXT")
         conn.commit()
+    rcpt_cols = {r[1] for r in conn.execute("PRAGMA table_info(receipts)")}
+    if "raw_text" not in rcpt_cols:
+        # a feldolgozott blokk eredeti szövege: később újra feldolgozható a javított parserrel
+        conn.execute("ALTER TABLE receipts ADD COLUMN raw_text TEXT")
+        conn.commit()
     loc_cols = {r[1] for r in conn.execute("PRAGMA table_info(locations)")}
     if "shelf_days" not in loc_cols:
         # a hely eltarthatósága napokban; az alap helyekre tipikus értékek
@@ -155,11 +160,11 @@ def _apply_expiry(conn, product_id: int, prev, purchase_date: str) -> None:
     conn.execute("UPDATE products SET expires_on = ? WHERE id = ?", (final, product_id))
 
 
-def add_receipt(conn, parsed: dict) -> int:
+def add_receipt(conn, parsed: dict, raw_text: str | None = None, commit: bool = True) -> int:
     today = date.today().isoformat()
     cur = conn.execute(
-        "INSERT INTO receipts (receipt_date, total, basket_discount) VALUES (?, ?, ?)",
-        (parsed["date"] or today, parsed["total"], parsed["basket_discounts"]),
+        "INSERT INTO receipts (receipt_date, total, basket_discount, raw_text) VALUES (?, ?, ?, ?)",
+        (parsed["date"] or today, parsed["total"], parsed["basket_discounts"], raw_text),
     )
     receipt_id = cur.lastrowid
     purchase_date = parsed["date"] or today
@@ -185,11 +190,12 @@ def add_receipt(conn, parsed: dict) -> int:
         conn.execute("UPDATE products SET stock = stock + ? WHERE id = ?", (it["qty"], product_id))
         _apply_expiry(conn, product_id, prev, purchase_date)
 
-    conn.commit()
+    if commit:
+        conn.commit()
     return receipt_id
 
 
-def delete_receipt(conn, receipt_id: int) -> bool:
+def delete_receipt(conn, receipt_id: int, commit: bool = True) -> bool:
     rows = conn.execute(
         "SELECT product_id, qty FROM purchases WHERE receipt_id = ?", (receipt_id,)
     ).fetchall()
@@ -200,13 +206,45 @@ def delete_receipt(conn, receipt_id: int) -> bool:
             "UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?", (r["qty"], r["product_id"])
         )
     conn.execute("DELETE FROM receipts WHERE id = ?", (receipt_id,))
+    if commit:
+        conn.commit()
+    return True
+
+
+def delete_purchase(conn, purchase_id: int) -> bool:
+    """Egyetlen rosszul felvett tétel visszavonása: a készletből levonja a mennyiséget."""
+    row = conn.execute("SELECT product_id, qty FROM purchases WHERE id = ?", (purchase_id,)).fetchone()
+    if row is None:
+        return False
+    conn.execute("UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?", (row["qty"], row["product_id"]))
+    conn.execute("DELETE FROM purchases WHERE id = ?", (purchase_id,))
     conn.commit()
     return True
 
 
+def reprocess_receipt(conn, receipt_id: int, parsed: dict, raw_text: str) -> int:
+    """A blokk újra feldolgozása: a régi tételek visszavonása és az új beolvasás
+    egy tranzakcióban. Így nem marad félig feldolgozott állapot, és nincs duplikáció."""
+    try:
+        if not delete_receipt(conn, receipt_id, commit=False):
+            raise ValueError("Nincs ilyen blokk.")
+        new_id = add_receipt(conn, parsed, raw_text=raw_text, commit=False)
+        conn.commit()
+        return new_id
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def get_receipt_text(conn, receipt_id: int) -> str | None:
+    row = conn.execute("SELECT raw_text FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+    return row["raw_text"] if row else None
+
+
 def list_receipts(conn):
     return [dict(r) for r in conn.execute(
-        "SELECT r.id, r.receipt_date, r.total, COUNT(p.id) AS items"
+        "SELECT r.id, r.receipt_date, r.total, COUNT(p.id) AS items,"
+        " r.raw_text IS NOT NULL AS has_text"
         " FROM receipts r LEFT JOIN purchases p ON p.receipt_id = r.id"
         " GROUP BY r.id ORDER BY r.receipt_date DESC, r.id DESC LIMIT 50"
     ).fetchall()]

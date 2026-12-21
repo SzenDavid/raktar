@@ -64,6 +64,17 @@ async def ocr(file: UploadFile = File(...)):
     return {"text": out.stdout}
 
 
+def _receipt_result(receipt_id: int, parsed: dict) -> dict:
+    return {
+        "receipt_id": receipt_id,
+        "date": parsed["date"],
+        "total": parsed["total"],
+        "items_added": sum(1 for i in parsed["items"] if not i["deposit"]),
+        "skipped": [i["name"] for i in parsed["items"] if i["deposit"]],
+        "warnings": parsed["warnings"],
+    }
+
+
 @app.post("/api/receipts")
 def create_receipt(body: ReceiptIn):
     parsed = parse_receipt(body.text)
@@ -77,17 +88,55 @@ def create_receipt(body: ReceiptIn):
                 status_code=409,
                 content={"detail": "Ez a blokk már szerepel (ugyanaz a dátum és összeg).", "receipt_id": dup["id"]},
             )
-        receipt_id = db.add_receipt(conn, parsed)
+        receipt_id = db.add_receipt(conn, parsed, raw_text=body.text)
     finally:
         conn.close()
-    return {
-        "receipt_id": receipt_id,
-        "date": parsed["date"],
-        "total": parsed["total"],
-        "items_added": sum(1 for i in parsed["items"] if not i["deposit"]),
-        "skipped": [i["name"] for i in parsed["items"] if i["deposit"]],
-        "warnings": parsed["warnings"],
-    }
+    return _receipt_result(receipt_id, parsed)
+
+
+class ReprocessIn(BaseModel):
+    text: str | None = None  # ha nincs, a tárolt eredeti szöveget használjuk
+    force: bool = False
+
+
+@app.post("/api/receipts/{receipt_id}/reprocess")
+def reprocess(receipt_id: int, body: ReprocessIn):
+    """A blokk újra feldolgozása a jelenlegi parserrel. A régi tételek visszavonódnak,
+    az újak egy lépésben kerülnek be, így nincs duplikáció."""
+    conn = db.connect()
+    try:
+        text = body.text if body.text is not None else db.get_receipt_text(conn, receipt_id)
+        if text is None:
+            raise HTTPException(404, "Nincs ilyen blokk.")
+        if not text.strip():
+            raise HTTPException(
+                400, "Ehhez a blokkhoz nincs eltárolt szöveg (régebbi import). Illeszd be újra a blokkot."
+            )
+        parsed = parse_receipt(text)
+        if not parsed["items"]:
+            raise HTTPException(400, "Az újra feldolgozás nem talált tételeket, a blokk nem változott.")
+        dup = db.find_duplicate_receipt(conn, parsed["date"], parsed["total"])
+        if dup and dup["id"] != receipt_id and not body.force:
+            return JSONResponse(
+                status_code=409,
+                content={"detail": "Másik blokk is ugyanezzel a dátummal és összeggel szerepel.", "receipt_id": dup["id"]},
+            )
+        new_id = db.reprocess_receipt(conn, receipt_id, parsed, text)
+    finally:
+        conn.close()
+    return _receipt_result(new_id, parsed)
+
+
+@app.delete("/api/purchases/{purchase_id}")
+def remove_purchase(purchase_id: int):
+    """Egyetlen rosszul felvett tétel visszavonása (a készletből levonódik)."""
+    conn = db.connect()
+    try:
+        if not db.delete_purchase(conn, purchase_id):
+            raise HTTPException(404, "Nincs ilyen tétel.")
+        return {"ok": True}
+    finally:
+        conn.close()
 
 
 @app.get("/api/products")
