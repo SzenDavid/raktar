@@ -8,8 +8,11 @@ from datetime import date
 
 ITEM_RE = re.compile(r"^(?P<name>.+?)\s+(?P<total>-?\d+(?: \d{3})*)\s+e?[A-Z]\d{2}\s*$")
 QTY_RE = re.compile(
-    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*\*\s*(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft"
+    r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*[*xX×]?\s*(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft"
 )
+# OCR gyakran szétszedi a sort: "3,000 db *" és külön sorban "329,00 Ft /db"
+QTY_ONLY_RE = re.compile(r"^(?P<qty>\d+(?:[.,]\d+)?)\s*(?P<unit>kg|db)\s*[*xX×]?\s*$")
+PRICE_ONLY_RE = re.compile(r"^(?P<price>\d[\d ]*(?:[.,]\d+)?)\s*Ft\b")
 SUM_RE = re.compile(r"^ÖSSZESEN:?\s*(?P<total>\d+(?: \d{3})*)\s*Ft")
 DATE_RE = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})")
 
@@ -46,6 +49,16 @@ def parse_receipt(text: str) -> dict:
             price = float(m.group("price").replace(" ", "").replace(",", "."))
             pending = (float(m.group("qty").replace(",", ".")), m.group("unit"), price)
             continue
+        m = QTY_ONLY_RE.match(line)
+        if m:
+            pending = (float(m.group("qty").replace(",", ".")), m.group("unit"), None)
+            continue
+        if pending and pending[2] is None:
+            m = PRICE_ONLY_RE.match(line)
+            if m:
+                price = float(m.group("price").replace(" ", "").replace(",", "."))
+                pending = (pending[0], pending[1], price)
+                continue
         m = ITEM_RE.match(line)
         if not m:
             continue
