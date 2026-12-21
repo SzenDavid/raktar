@@ -486,7 +486,8 @@ def find_by_ean(conn, ean: str):
     return row["id"] if row else None
 
 
-def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, note) -> int:
+def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, note,
+                     expires_on: str | None = None) -> int:
     """Fotóról vagy kézzel felvett készlet: nincs hozzá blokk és ár, csak a készlet nő.
     Az új termék neve kulcs lesz, a meglévő terméket a név (alias, írásjel nélküli alak) alapján keresi."""
     key = re.sub(r"\s+", " ", name.strip()).upper()
@@ -507,6 +508,9 @@ def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, n
         conn.execute("UPDATE products SET location_id = ? WHERE id = ?", (location_id, pid))
         prev["location_id"] = location_id
     _apply_expiry(conn, pid, prev, date.today().isoformat())
+    if expires_on:
+        # a fotóról felismert, majd a felhasználó által megerősített dátum felülírja a becslést
+        conn.execute("UPDATE products SET expires_on = ? WHERE id = ?", (expires_on, pid))
     if ean:
         conn.execute("UPDATE products SET ean = ? WHERE id = ?", (ean, pid))
     if note:

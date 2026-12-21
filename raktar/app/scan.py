@@ -1,5 +1,6 @@
 """Fotó alapú termékfelvétel: vonalkód-olvasás, névkeresés vonalkód alapján (Open Food Facts),
 és ha az nem sikerül, a csomagolás szövegének OCR-olvasása."""
+import datetime as _dt
 import io
 import json
 import re
@@ -81,6 +82,54 @@ def ocr_package(data: bytes) -> dict:
     return parse_package_text(out)
 
 
+# Dátumformátumok: 2026.12.30 / 2026. 12. 30. / 2026-12-30 / 30.12.2026 / 30/12/2026
+DATE_PATTERNS = [
+    re.compile(r"(?P<y>20\d{2})\s*[.\-/]\s*(?P<m>\d{1,2})\s*[.\-/]\s*(?P<d>\d{1,2})"),
+    re.compile(r"(?P<d>\d{1,2})\s*[.\-/]\s*(?P<m>\d{1,2})\s*[.\-/]\s*(?P<y>20\d{2})"),
+]
+# kulcsszavak, amelyek után a lejárati dátum szokott állni
+EXPIRY_KEYWORDS = re.compile(
+    r"(lejár|fogyaszth|minőség|megőrzési|szavatoss|felhasznál|best\s*before|use\s*by|exp\b|bbd)",
+    re.IGNORECASE,
+)
+
+
+def _to_iso(match) -> str | None:
+    try:
+        return _dt.date(int(match.group("y")), int(match.group("m")), int(match.group("d"))).isoformat()
+    except ValueError:
+        return None
+
+
+def find_dates(text: str) -> list[tuple[str, bool]]:
+    """Dátumok a szövegben: (ISO dátum, áll-e lejárati kulcsszó ugyanabban vagy a következő sorban)."""
+    lines = text.splitlines()
+    found: list[tuple[str, bool]] = []
+    for i, line in enumerate(lines):
+        near = line + " " + (lines[i + 1] if i + 1 < len(lines) else "")
+        keyed = bool(EXPIRY_KEYWORDS.search(near))
+        for pat in DATE_PATTERNS:
+            for m in pat.finditer(line):
+                iso = _to_iso(m)
+                if iso:
+                    found.append((iso, keyed))
+    return found
+
+
+def parse_expiry(text: str) -> str | None:
+    """A csomagolás lejárati dátuma, ha egyértelműen felismerhető. Kulcsszóval jelölt dátumot
+    részesít előnyben; kulcsszó nélkül csak akkor ad vissza dátumot, ha egyetlen jövőbeli dátum van."""
+    today = _dt.date.today()
+    dates = find_dates(text)
+    keyed = sorted({d for d, k in dates if k})
+    if keyed:
+        return keyed[0]
+    future = sorted({d for d, _ in dates if _dt.date.fromisoformat(d) >= today - _dt.timedelta(days=1)})
+    if len(future) == 1:
+        return future[0]
+    return None
+
+
 def parse_package_text(text: str) -> dict:
     name = ""
     for line in text.splitlines():
@@ -93,4 +142,4 @@ def parse_package_text(text: str) -> dict:
     match = QTY_RE.search(text)
     if match:
         qty = f"{match.group(1)} {match.group(2).lower()}"
-    return {"name": name, "quantity": qty}
+    return {"name": name, "quantity": qty, "expires_on": parse_expiry(text)}

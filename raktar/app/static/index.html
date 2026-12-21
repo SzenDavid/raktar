@@ -279,6 +279,8 @@
       </div>
       <label>Megjegyzés (pl. csomagolás mérete)</label>
       <input id="pNote" autocomplete="off">
+      <label>Lejárat (fotóról felismerve, ellenőrizd)</label>
+      <input id="pExp" type="date">
       <div class="actions" style="justify-content:flex-start">
         <button id="pSave">Felvétel a raktárba</button>
       </div>
@@ -959,6 +961,7 @@ $('photoScan').onclick = async () => {
     $('pUnit').value = data.unit || 'db';
     $('pQty').value = '1';
     $('pNote').value = data.quantity ? `csomagolás: ${data.quantity}` : '';
+    $('pExp').value = data.expires_on || '';
     if (data.product_id) $('pLoc').value = '';
     let info = SOURCE_LABEL[data.source] || '';
     if (data.product_id) info += ' Már van ilyen termék, a készlet nő.';
@@ -980,6 +983,7 @@ $('pSave').onclick = async () => {
       name, unit: $('pUnit').value, qty,
       location_id: $('pLoc').value ? Number($('pLoc').value) : null,
       ean: window._pEan, note: $('pNote').value,
+      expires_on: $('pExp').value || null,
     }) });
     $('photoMsg').innerHTML = `<div class="msg ok">Felvéve: ${escapeHtml(name)}.</div>`;
     window._pEan = null;

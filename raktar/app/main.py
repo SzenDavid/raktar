@@ -560,6 +560,7 @@ class ManualIn(BaseModel):
     location_id: int | None = None
     ean: str | None = None
     note: str | None = None
+    expires_on: str | None = None  # ISO dátum, a felismert vagy kézzel javított lejárat
 
 
 @app.post("/api/photo/scan")
@@ -584,18 +585,20 @@ async def photo_scan(file: UploadFile = File(...)):
             if known is not None:
                 row = db.get_product(conn, known)
                 return {"source": "known", "ean": ean, "product_id": known,
-                        "name": row["name"], "unit": row["unit"], "quantity": ""}
+                        "name": row["name"], "unit": row["unit"], "quantity": "", "expires_on": None}
         suggestion = None
         if ean:
             off = scan.lookup_off(ean)
             if off:
-                suggestion = {"source": "barcode", "ean": ean, "name": off["name"], "quantity": off["quantity"]}
+                suggestion = {"source": "barcode", "ean": ean, "name": off["name"], "quantity": off["quantity"],
+                              "expires_on": None}
         if suggestion is None:
             try:
                 ocr = scan.ocr_package(data)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 raise HTTPException(500, "A kép szövegének felismerése nem sikerült.")
-            suggestion = {"source": "ocr", "ean": ean, "name": ocr["name"], "quantity": ocr["quantity"]}
+            suggestion = {"source": "ocr", "ean": ean, "name": ocr["name"], "quantity": ocr["quantity"],
+                          "expires_on": ocr.get("expires_on")}
         suggestion["product_id"] = db.match_product(conn, re.sub(r"\s+", " ", suggestion["name"]).upper()) \
             if suggestion["name"] else None
         suggestion["unit"] = (db.get_product(conn, suggestion["product_id"])["unit"]
@@ -614,10 +617,16 @@ def stock_manual(body: ManualIn):
         raise HTTPException(400, "Az egység db vagy kg lehet.")
     if body.qty <= 0:
         raise HTTPException(400, "A mennyiségnek pozitívnak kell lennie.")
+    expires_on = (body.expires_on or "").strip() or None
+    if expires_on:
+        try:
+            date.fromisoformat(expires_on)
+        except ValueError:
+            raise HTTPException(400, "A lejárati dátum formátuma: ÉÉÉÉ-HH-NN.")
     conn = db.connect()
     try:
         pid = db.add_stock_manual(conn, name, body.unit, body.qty, body.location_id,
-                                  body.ean, (body.note or "").strip() or None)
+                                  body.ean, (body.note or "").strip() or None, expires_on=expires_on)
         return {"ok": True, "product_id": pid}
     except ValueError as e:
         raise HTTPException(400, str(e))
