@@ -163,6 +163,10 @@
   .locmenu button { text-align: left; background: transparent; border: none; color: var(--text); padding: 8px 10px; border-radius: 8px; font-size: 14px; cursor: pointer; }
   .locmenu button:hover, .locmenu button:focus { background: var(--card); outline: none; }
   .locmenu button.on { color: var(--accent); font-weight: 700; }
+  .locmenu .locexp { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .locmenu .locexp label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  .locmenu .locexp input { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+  .locmenu .locexp-save { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #06121a; font-weight: 700; text-align: center; }
   .tile-foot { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
   .tile-foot .buttons { display: flex; gap: 6px; }
   .tile .note { position: relative; z-index: 1; }
@@ -210,6 +214,8 @@
       <option value="name">Név</option>
       <option value="change">Árváltozás</option>
       <option value="stock">Készlet</option>
+      <option value="expiry">Lejárat</option>
+      <option value="location">Hely</option>
     </select>
   </div>
 
@@ -440,6 +446,33 @@ function cardHtml(p) {
     </div>`;
 }
 
+// −1 gomb: hosszú nyomással tetszőleges mennyiség (pl. 250 g, 0,5 kg, 2) fogyasztható
+let consumeLongFired = false;
+let consumeTimer = null;
+function clearConsumeTimer() { clearTimeout(consumeTimer); consumeTimer = null; }
+document.addEventListener('pointerdown', (e) => {
+  const btn = e.target.closest('[data-act="consume"]');
+  if (!btn) return;
+  consumeLongFired = false;
+  clearConsumeTimer();
+  consumeTimer = setTimeout(async () => {
+    consumeLongFired = true;
+    const p = products.find(x => String(x.id) === String(btn.dataset.id));
+    if (!p) return;
+    const text = prompt(`Mennyi fogyott? (${p.unit}; pl. 250 g, 0,5 kg, 2)`, '1');
+    if (text === null) return;
+    const amount = parseQty(text, p.unit);
+    if (amount == null) return alert('Érvénytelen mennyiség. Példák: 250 g, 0,5 kg, 2');
+    try {
+      await api(`api/products/${p.id}/consume`, { method: 'POST', body: JSON.stringify({ amount }) });
+      await load();
+    } catch (err) {
+      alert(err.message);
+    }
+  }, 600);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => document.addEventListener(ev, clearConsumeTimer));
+
 // Helyi menü a hely-gombnál: egy koppintással át lehet állítani, nem kell a részletek nézetet megnyitni.
 function closeLocMenu() {
   document.getElementById('locMenu')?.remove();
@@ -456,12 +489,25 @@ function openLocMenu(btn, id) {
     `<button data-loc="${l.id}" class="${p.location_id === l.id ? 'on' : ''}">${escapeHtml(l.name)}</button>`
   );
   options.push(`<button data-loc="" class="${p.location_id == null ? 'on' : ''}">— nincs hely —</button>`);
-  menu.innerHTML = options.join('');
+  menu.innerHTML = options.join('') +
+    `<div class="locexp"><label>Lejárat <input type="date" id="locExp" value="${p.expires_on || ''}"></label>
+     <button class="locexp-save" data-exp>Lejárat mentése</button></div>`;
   document.body.appendChild(menu);
   const r = btn.getBoundingClientRect();
   menu.style.top = (r.bottom + window.scrollY + 6) + 'px';
   menu.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + window.innerWidth - 190)) + 'px';
-  menu.querySelectorAll('button').forEach(b => {
+  menu.querySelector('[data-exp]').onclick = async (e) => {
+    e.stopPropagation();
+    const exp = menu.querySelector('#locExp').value;
+    closeLocMenu();
+    try {
+      await api(`api/products/${id}`, { method: 'PATCH', body: JSON.stringify({ expires_on: exp }) });
+      await load();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  menu.querySelectorAll('button[data-loc]').forEach(b => {
     b.onclick = async (e) => {
       e.stopPropagation();
       const val = b.dataset.loc;
@@ -503,6 +549,18 @@ function render() {
   const sorter = (a, b) => {
     if (sort === 'change') return Math.abs(b.change_pct || 0) - Math.abs(a.change_pct || 0);
     if (sort === 'stock') return b.stock - a.stock;
+    if (sort === 'expiry') {
+      // a legközelebb lejáró elöl, a lejárat nélküliek a végén
+      if (!a.expires_on && !b.expires_on) return a.name.localeCompare(b.name, 'hu');
+      if (!a.expires_on) return 1;
+      if (!b.expires_on) return -1;
+      return a.expires_on.localeCompare(b.expires_on) || a.name.localeCompare(b.name, 'hu');
+    }
+    if (sort === 'location') {
+      const la = locations.find(l => l.id === a.location_id)?.name || 'ö';
+      const lb = locations.find(l => l.id === b.location_id)?.name || 'ö';
+      return la.localeCompare(lb, 'hu') || a.name.localeCompare(b.name, 'hu');
+    }
     return a.name.localeCompare(b.name, 'hu');
   };
 
@@ -693,6 +751,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (act === 'consume') {
+    if (consumeLongFired) { consumeLongFired = false; return; }
     await api(`api/products/${id}/consume`, { method: 'POST', body: JSON.stringify({ amount: 1 }) });
     await load();
   } else if (act === 'detail') {
