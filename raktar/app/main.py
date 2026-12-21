@@ -19,7 +19,7 @@ from starlette.background import BackgroundTask
 import db
 import ha
 import scan
-from parser import parse_receipt
+from parser import normalize_key, parse_receipt
 
 STATIC = Path(__file__).parent / "static"
 OPTIONS_FILE = Path(os.environ.get("OPTIONS_FILE", "/data/options.json"))
@@ -27,9 +27,19 @@ MAX_RESTORE_BYTES = 100 * 1024 * 1024
 app = FastAPI(title="Raktár")
 
 
+class ItemIn(BaseModel):
+    name: str
+    qty: float
+    unit: str
+    unit_price: float
+    net: float  # a ténylegesen fizetett összeg, Ft
+    deposit: bool = False
+
+
 class ReceiptIn(BaseModel):
     text: str
     force: bool = False
+    items: list[ItemIn] | None = None  # az előnézetben javított tételek; ha nincs, a parser eredménye marad
 
 
 class ConsumeIn(BaseModel):
@@ -75,11 +85,72 @@ def _receipt_result(receipt_id: int, parsed: dict) -> dict:
     }
 
 
+def _apply_edits(parsed: dict, items: list[ItemIn]) -> dict:
+    """Az előnézetben javított tételek a parser eredménye helyett kerülnek be."""
+    edited = []
+    for it in items:
+        if it.qty <= 0 or it.net < 0 or it.unit_price < 0:
+            raise HTTPException(400, f"Érvénytelen adat a tételnél: {it.name}")
+        edited.append({
+            "name": it.name.strip(),
+            "key": normalize_key(it.name),
+            "qty": it.qty,
+            "unit": it.unit,
+            "price": None,
+            "unit_price": it.unit_price,
+            "total": it.net,
+            "discount": 0,
+            "net": it.net,
+            "deposit": it.deposit,
+        })
+    parsed = dict(parsed, items=edited)
+    if not any(not i["deposit"] for i in edited):
+        raise HTTPException(400, "Nincs menthető tétel.")
+    total_items = sum(i["net"] for i in edited if not i["deposit"])
+    if parsed["total"] and abs(total_items - parsed["total"]) > 1:
+        parsed["warnings"] = parsed["warnings"] + [
+            f"Az összeg nem stimmel: a tételekből {round(total_items)} Ft, a blokkon {parsed['total']} Ft."
+        ]
+    return parsed
+
+
+@app.post("/api/receipts/preview")
+def preview_receipt(body: ReceiptIn):
+    """Nem ment semmit: a felismert tételeket mutatja, hogy a mentés előtt javíthatók legyenek."""
+    parsed = parse_receipt(body.text)
+    if not parsed["items"]:
+        raise HTTPException(400, "Nem találtam tételeket a szövegben.")
+    conn = db.connect()
+    try:
+        dup = db.find_duplicate_receipt(conn, parsed["date"], parsed["total"])
+    finally:
+        conn.close()
+    return {
+        "date": parsed["date"],
+        "total": parsed["total"],
+        "warnings": parsed["warnings"],
+        "duplicate_id": dup["id"] if dup else None,
+        "items": [
+            {
+                "name": i["name"],
+                "qty": i["qty"],
+                "unit": i["unit"],
+                "unit_price": i["unit_price"],
+                "net": i["net"],
+                "deposit": i["deposit"],
+            }
+            for i in parsed["items"]
+        ],
+    }
+
+
 @app.post("/api/receipts")
 def create_receipt(body: ReceiptIn):
     parsed = parse_receipt(body.text)
     if not parsed["items"]:
         raise HTTPException(400, "Nem találtam tételeket a szövegben.")
+    if body.items is not None:
+        parsed = _apply_edits(parsed, body.items)
     conn = db.connect()
     try:
         dup = db.find_duplicate_receipt(conn, parsed["date"], parsed["total"])

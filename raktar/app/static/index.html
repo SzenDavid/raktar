@@ -224,9 +224,12 @@
     </div>
     <textarea id="pasteText" placeholder="ELEPHANT CHIPS SZE   899  B00&#10;..."></textarea>
     <div id="pasteMsg"></div>
+    <div id="previewBox"></div>
     <div class="actions">
       <button class="ghost" id="cancelPaste">Mégse</button>
+      <button class="ghost" id="previewPaste">Előnézet</button>
       <button id="submitPaste">Feldolgozás</button>
+      <button id="savePreview" style="display:none">Mentés az előnézet szerint</button>
     </div>
   </div>
 </div>
@@ -717,7 +720,13 @@ document.addEventListener('click', async (e) => {
   }
 });
 
-$('openPaste').onclick = () => { $('paste').classList.add('open'); $('pasteMsg').innerHTML = ''; $('pasteText').focus(); };
+$('openPaste').onclick = () => {
+  $('paste').classList.add('open');
+  $('pasteMsg').innerHTML = '';
+  $('previewBox').innerHTML = '';
+  $('savePreview').style.display = 'none';
+  $('pasteText').focus();
+};
 $('cancelPaste').onclick = () => $('paste').classList.remove('open');
 $('closeDetail').onclick = () => $('detail').classList.remove('open');
 $('closeLocs').onclick = () => $('locs').classList.remove('open');
@@ -757,6 +766,81 @@ async function submitPaste(force = false) {
   }
 }
 $('submitPaste').onclick = () => submitPaste(false);
+
+// Előnézet: a felismert tételek javíthatók (mennyiség, összeg, kihagyás) mentés előtt.
+function renderPreview(r) {
+  const rows = r.items.map((it, i) => `
+    <div class="item" data-row="${i}">
+      <label class="muted" style="min-width:0;flex:1"><input type="checkbox" data-f="include" ${it.deposit ? '' : 'checked'}> ${escapeHtml(it.name)}${it.deposit ? ' <em>(betét)</em>' : ''}</label>
+      <label class="muted">db/kg <input type="number" step="0.001" min="0.001" value="${it.qty}" data-f="qty" data-q0="${it.qty}" style="width:76px"></label>
+      <label class="muted">Ft <input type="number" step="1" min="0" value="${Math.round(it.net)}" data-f="net" data-n0="${it.net}" data-u0="${it.unit_price}" style="width:84px"></label>
+    </div>`).join('');
+  const dup = r.duplicate_id ? `<div class="msg warn">Ez a blokk már szerepel (ugyanaz a dátum és összeg). Mentéskor megerősítést kérek.</div>` : '';
+  const warn = r.warnings.map(w => `<div class="msg warn">${escapeHtml(w)}</div>`).join('');
+  $('previewBox').innerHTML = `
+    <h2 class="section">Előnézet (${r.date || '?'} · ${fmt(r.total)})</h2>
+    ${dup}${warn}
+    <p class="muted">Javítsd a mennyiséget és az összeget, a nem kellő sort vedd ki a pipából. Az egységár az összegből és a mennyiségből számolódik, ha módosítottad.</p>
+    ${rows}`;
+  $('previewBox').dataset.payload = JSON.stringify(r.items);
+  $('savePreview').style.display = '';
+}
+
+async function previewPaste() {
+  const text = $('pasteText').value;
+  if (!text.trim()) return;
+  try {
+    const r = await api('api/receipts/preview', { method: 'POST', body: JSON.stringify({ text }) });
+    renderPreview(r);
+    $('pasteMsg').innerHTML = '';
+  } catch (err) {
+    $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function collectPreviewItems() {
+  const original = JSON.parse($('previewBox').dataset.payload || '[]');
+  const out = [];
+  $('previewBox').querySelectorAll('[data-row]').forEach((row, i) => {
+    if (!row.querySelector('[data-f="include"]').checked) return;
+    const it = original[i];
+    const qty = parseFloat(row.querySelector('[data-f="qty"]').value);
+    const netInput = row.querySelector('[data-f="net"]');
+    const net = parseFloat(netInput.value);
+    const q0 = parseFloat(netInput.closest('.item').querySelector('[data-f="qty"]').dataset.q0);
+    const n0 = parseFloat(netInput.dataset.n0);
+    const u0 = parseFloat(netInput.dataset.u0);
+    // ha nem változott a mennyiség és az összeg, marad a blokkon kiírt egységár (pl. Ft/kg)
+    const unchanged = qty === q0 && Math.round(net) === Math.round(n0);
+    const unit_price = unchanged ? u0 : Math.round((net / qty) * 100) / 100;
+    out.push({ name: it.name, qty, unit: it.unit, unit_price, net: Math.round(net), deposit: it.deposit });
+  });
+  return out;
+}
+
+async function savePreview(force = false) {
+  const items = collectPreviewItems();
+  if (!items.length) {
+    $('pasteMsg').innerHTML = '<div class="msg warn">Nincs kijelölt tétel.</div>';
+    return;
+  }
+  try {
+    const r = await api('api/receipts', { method: 'POST', body: JSON.stringify({ text: $('pasteText').value, force, items }) });
+    $('pasteMsg').innerHTML = `<div class="msg ok">Mentve: ${r.items_added} tétel${r.date ? ' (' + r.date + ')' : ''}.</div>`;
+    $('previewBox').innerHTML = '';
+    $('savePreview').style.display = 'none';
+    $('pasteText').value = '';
+    await load();
+  } catch (err) {
+    if (err.status === 409) {
+      if (confirm(err.message + '\nMégis mentsem?')) return savePreview(true);
+    } else {
+      $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+}
+$('previewPaste').onclick = previewPaste;
+$('savePreview').onclick = () => savePreview(false);
 
 $('ocrBtn').onclick = async () => {
   const file = $('imgFile').files[0];
