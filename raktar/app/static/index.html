@@ -156,6 +156,13 @@
     border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 4px;
     align-items: center; min-height: 0; white-space: nowrap;
   }
+  .locmenu {
+    position: absolute; z-index: 60; background: var(--card2); border: 1px solid var(--line); border-radius: 12px;
+    padding: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 170px; box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  }
+  .locmenu button { text-align: left; background: transparent; border: none; color: var(--text); padding: 8px 10px; border-radius: 8px; font-size: 14px; cursor: pointer; }
+  .locmenu button:hover, .locmenu button:focus { background: var(--card); outline: none; }
+  .locmenu button.on { color: var(--accent); font-weight: 700; }
   .tile-foot { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
   .tile-foot .buttons { display: flex; gap: 6px; }
   .tile .note { position: relative; z-index: 1; }
@@ -419,7 +426,7 @@ function cardHtml(p) {
             ${changeBadge(p)}
           </div>
         </div>
-        <button class="loc-pill" style="color:${c}" data-act="detail" data-id="${p.id}" title="Hely módosítása">${PIN_SVG} ${locationName(p)}</button>
+        <button class="loc-pill" style="color:${c}" data-act="locMenu" data-id="${p.id}" title="Hely módosítása">${PIN_SVG} ${locationName(p)}</button>
       </div>
       ${p.note ? `<div class="note">${escapeHtml(p.note)}</div>` : ''}
       <div class="tile-foot">
@@ -432,6 +439,47 @@ function cardHtml(p) {
       </div>
     </div>`;
 }
+
+// Helyi menü a hely-gombnál: egy koppintással át lehet állítani, nem kell a részletek nézetet megnyitni.
+function closeLocMenu() {
+  document.getElementById('locMenu')?.remove();
+}
+
+function openLocMenu(btn, id) {
+  closeLocMenu();
+  const p = products.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const menu = document.createElement('div');
+  menu.id = 'locMenu';
+  menu.className = 'locmenu';
+  const options = locations.map(l =>
+    `<button data-loc="${l.id}" class="${p.location_id === l.id ? 'on' : ''}">${escapeHtml(l.name)}</button>`
+  );
+  options.push(`<button data-loc="" class="${p.location_id == null ? 'on' : ''}">— nincs hely —</button>`);
+  menu.innerHTML = options.join('');
+  document.body.appendChild(menu);
+  const r = btn.getBoundingClientRect();
+  menu.style.top = (r.bottom + window.scrollY + 6) + 'px';
+  menu.style.left = Math.max(8, Math.min(r.left + window.scrollX, window.scrollX + window.innerWidth - 190)) + 'px';
+  menu.querySelectorAll('button').forEach(b => {
+    b.onclick = async (e) => {
+      e.stopPropagation();
+      const val = b.dataset.loc;
+      closeLocMenu();
+      try {
+        await api(`api/products/${id}/location`, { method: 'PUT', body: JSON.stringify({ location_id: val ? Number(val) : null }) });
+        await load();
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+  });
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#locMenu') && !e.target.closest('[data-act="locMenu"]')) closeLocMenu();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLocMenu(); });
 
 function chipsHtml() {
   const count = (fn) => products.filter(fn).length;
@@ -640,6 +688,10 @@ document.addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.dataset.id;
   const act = btn.dataset.act;
+  if (act === 'locMenu') {
+    openLocMenu(btn, id);
+    return;
+  }
   if (act === 'consume') {
     await api(`api/products/${id}/consume`, { method: 'POST', body: JSON.stringify({ amount: 1 }) });
     await load();
