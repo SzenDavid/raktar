@@ -60,7 +60,8 @@
   .chip.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #06121a; border-color: transparent; font-weight: 700; }
   .chip span { opacity: .7; margin-left: 4px; font-size: 12px; }
   .toolbar select { flex: 0 0 auto; }
-  .group { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; font-size: 16px; font-weight: 700; }
+  .group { display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 0 8px; font-size: 16px; font-weight: 700;
+    position: sticky; top: var(--hdr, 0px); z-index: 4; background: var(--bg); }
   .group small { color: var(--muted); font-weight: 500; font-size: 13px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
   .card {
@@ -133,8 +134,8 @@
   /* hely-színes, "neon" kártyák */
   .tile {
     position: relative; overflow: hidden; border-radius: 20px; padding: 14px 14px 10px;
-    background: #10141d; border: 1.5px solid var(--c);
-    box-shadow: 0 0 18px -4px color-mix(in srgb, var(--c) 55%, transparent), inset 0 0 24px -14px var(--c);
+    background: #10141d; border: 1px solid var(--line); cursor: pointer;
+    box-shadow: 0 8px 20px -12px rgba(0,0,0,.7);
     display: flex; flex-direction: column; gap: 8px;
   }
   .tile.alert { box-shadow: 0 0 22px -2px rgba(251,191,36,.55), inset 0 0 24px -14px var(--warn); }
@@ -179,6 +180,48 @@
   .exp { font-size: 12px; font-weight: 600; color: var(--muted); }
   .exp.soon { color: var(--warn); }
   .exp.late { color: var(--up); }
+  /* telefon: alsó navigáció, szűrő-lap, lebegő gombok */
+  .filter-toggle { display: none; }
+  .bottombar { display: none; }
+  .fabs { display: none; }
+  @media (max-width: 720px) {
+    .hbar { display: none; }
+    .filter-toggle { display: inline-flex; flex: 0 0 auto; }
+    #filters { display: none; }
+    #filters.open {
+      display: flex; flex-direction: column; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+      background: var(--card); border-top: 1px solid var(--line); border-radius: 20px 20px 0 0;
+      padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow: 0 -12px 30px rgba(0,0,0,.5);
+    }
+    #filters.open .chips { flex-wrap: wrap; overflow: visible; }
+    #filters.open select { width: 100%; }
+    .bottombar {
+      display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
+      background: rgba(12,15,21,.94); backdrop-filter: blur(12px); border-top: 1px solid var(--line);
+      padding: 4px 6px calc(4px + env(safe-area-inset-bottom)); justify-content: space-around;
+    }
+    .bottombar button {
+      flex: 1; background: transparent; color: var(--muted); border: 0; padding: 6px 2px; min-height: 52px;
+      font-size: 11px; font-weight: 500; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    }
+    .bottombar .ico { font-size: 18px; line-height: 1; }
+    .fabs {
+      display: flex; position: fixed; right: 14px; bottom: calc(74px + env(safe-area-inset-bottom));
+      flex-direction: column; align-items: flex-end; gap: 10px; z-index: 14;
+    }
+    .fab { border-radius: 999px; min-height: 52px; padding: 0 20px; box-shadow: 0 8px 24px -6px rgba(0,0,0,.6); }
+    .fab-sec {
+      width: 48px; height: 48px; min-height: 48px; padding: 0; border-radius: 50%; font-size: 20px;
+      background: var(--card2); color: var(--text); border: 1px solid var(--line);
+    }
+    main { padding-bottom: 150px; }
+  }
+  /* érintőképernyő: nagyobb célterületek */
+  @media (pointer: coarse) {
+    button, .chip { min-height: 44px; }
+    button.small { min-height: 40px; }
+    .icon-btn { width: 44px; height: 44px; }
+  }
   @media (max-width: 560px) {
     .stats { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
     .stat b { font-size: 18px; }
@@ -192,6 +235,7 @@
   <div class="hrow">
     <h1><img src="static/logo-wide.png" alt="Raktár" height="46" style="display:block;height:46px;width:auto"></h1>
     <div class="search"><input id="q" placeholder="Keresés termékre…" autocomplete="off"></div>
+    <button class="ghost filter-toggle" id="filterBtn">Szűrés</button>
   </div>
   <div class="hbar">
   <button class="ghost" data-act="openLocations">📍 Helyek</button>
@@ -210,7 +254,7 @@
     <div class="stat"><small>Készleten</small><b id="stStock">–</b></div>
   </div>
 
-  <div class="toolbar">
+  <div class="toolbar" id="filters">
     <div id="chips" class="chips"></div>
     <select id="sort">
       <option value="name">Név</option>
@@ -227,6 +271,18 @@
   <h2 class="section">Feldolgozott blokkok</h2>
   <div id="receipts" class="list"></div>
 </main>
+
+<nav class="bottombar">
+  <button data-act="top"><span class="ico">🏠</span>Termékek</button>
+  <button data-act="openShopping"><span class="ico">🛒</span>Lista</button>
+  <button data-act="openLocations"><span class="ico">📍</span>Helyek</button>
+  <button data-act="openStats"><span class="ico">📊</span>Statisztika</button>
+  <button data-act="openMaint"><span class="ico">⚙</span>Mentés</button>
+</nav>
+<div class="fabs">
+  <button class="fab-sec" data-act="openPhoto" aria-label="Fotó">📷</button>
+  <button class="fab" id="fabPaste">+ Blokk</button>
+</div>
 
 <div id="paste" class="modal">
   <div class="sheet">
@@ -423,7 +479,7 @@ const PIN_SVG = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" str
 function cardHtml(p) {
   const c = colorForLocationId(p.location_id);
   return `
-    <div class="tile ${p.alert ? 'alert' : ''} ${p.stock > 0 ? '' : 'no-stock'}" style="--c:${c}" data-id="${p.id}">
+    <div class="tile ${p.alert ? 'alert' : ''} ${p.stock > 0 ? '' : 'no-stock'}" style="--c:${c}" data-id="${p.id}" data-act="detail">
       ${areaSpark(p.history, c)}
       <div class="tile-top">
         <div class="ring" style="color:${c}">${CART_SVG}</div>
@@ -432,19 +488,18 @@ function cardHtml(p) {
           <div class="tile-stats">
             <span class="big">${fmt(p.last_price)}</span>
             <span class="unit">/ ${p.unit}</span>
-            ${changeBadge(p)}
+            ${p.change_pct ? changeBadge(p) : ''}
           </div>
         </div>
         <button class="loc-pill" style="color:${c}" data-act="locMenu" data-id="${p.id}" title="Hely módosítása">${PIN_SVG} ${locationName(p)}</button>
       </div>
       ${p.note ? `<div class="note">${escapeHtml(p.note)}</div>` : ''}
       <div class="tile-foot">
-        <span class="muted">Készlet <b>${fmtQty(p.stock, p.unit)}</b>${p.last_date ? ' · ' + p.last_date : ''}</span>
+        <span class="muted">Készlet <b>${fmtQty(p.stock, p.unit)}</b></span>
         ${expChip(p)}
         ${lowChip(p)}
         <span class="buttons">
           <button class="ghost small icon-btn" data-act="consume" data-id="${p.id}" aria-label="1 db fogyasztása" title="Fogyasztás: 1 db (hosszú nyomás: más mennyiség)">${MINUS_SVG}</button>
-          <button class="ghost small" data-act="detail" data-id="${p.id}">Részletek</button>
         </span>
       </div>
     </div>`;
@@ -476,6 +531,22 @@ document.addEventListener('pointerdown', (e) => {
   }, 600);
 });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => document.addEventListener(ev, clearConsumeTimer));
+
+// a ragadó csoportfejlécek a fejléc magasságához igazodnak
+function syncHdr() {
+  const h = document.querySelector('header')?.offsetHeight || 0;
+  document.documentElement.style.setProperty('--hdr', h + 'px');
+}
+window.addEventListener('resize', syncHdr);
+syncHdr();
+
+// telefonon a szűrők alsó lapon nyílnak
+$('filterBtn').onclick = (e) => { e.stopPropagation(); $('filters').classList.toggle('open'); };
+document.addEventListener('click', (e) => {
+  const f = $('filters');
+  if (f.classList.contains('open') && !e.target.closest('#filters') && !e.target.closest('#filterBtn')) f.classList.remove('open');
+});
+$('fabPaste').onclick = () => $('openPaste').click();
 
 // Helyi menü a hely-gombnál: egy koppintással át lehet állítani, nem kell a részletek nézetet megnyitni.
 function closeLocMenu() {
@@ -754,6 +825,10 @@ document.addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.dataset.id;
   const act = btn.dataset.act;
+  if (act === 'top') {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
   if (act === 'locMenu') {
     openLocMenu(btn, id);
     return;
@@ -1046,6 +1121,7 @@ window.addEventListener('scroll', () => {
   const header = document.querySelector('header');
   if (y > 80) header.classList.add('compact');
   else if (y < 20) header.classList.remove('compact');
+  syncHdr();
 }, { passive: true });
 
 const SOURCE_LABEL = {
