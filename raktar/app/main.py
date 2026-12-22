@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tempfile
 import urllib.error
+import uuid
 import urllib.request
 from datetime import date, datetime
 from pathlib import Path
@@ -40,6 +41,7 @@ class ReceiptIn(BaseModel):
     text: str
     force: bool = False
     items: list[ItemIn] | None = None  # az előnézetben javított tételek; ha nincs, a parser eredménye marad
+    image_id: str | None = None  # a fotó azonosítója az /api/ocr válaszából
 
 
 class ConsumeIn(BaseModel):
@@ -49,16 +51,32 @@ class ConsumeIn(BaseModel):
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
+IMG_DIR = db.DB_PATH.parent / "receipt_images"
+IMG_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|jpeg|webp)$")
+
+
+def _image_path(name: str) -> Path:
+    if not IMG_NAME_RE.match(name or ""):
+        raise HTTPException(400, "Érvénytelen képazonosító.")
+    return IMG_DIR / name
+
+
 @app.post("/api/ocr")
 async def ocr(file: UploadFile = File(...)):
     """Képből szöveget olvas ki (Tesseract, magyar nyelv). A szöveget a felület
-    megmutatja ellenőrzésre, a mentés külön lépés."""
+    megmutatja ellenőrzésre, a mentés külön lépés. A képet megőrzi, hogy a mentett
+    blokk mellé hozzárendelhető legyen az eredeti fotó."""
     data = await file.read()
     if not data:
         raise HTTPException(400, "Üres fájl.")
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "A kép túl nagy (max. 10 MB).")
-    suffix = Path(file.filename or "kep.png").suffix or ".png"
+    suffix = Path(file.filename or "kep.png").suffix.lower()
+    if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
+        suffix = ".jpg"
+    IMG_DIR.mkdir(parents=True, exist_ok=True)
+    image_id = uuid.uuid4().hex + suffix
+    (IMG_DIR / image_id).write_bytes(data)
     with tempfile.NamedTemporaryFile(suffix=suffix) as tmp:
         tmp.write(data)
         tmp.flush()
@@ -68,10 +86,12 @@ async def ocr(file: UploadFile = File(...)):
                 capture_output=True, text=True, timeout=90, check=True,
             )
         except subprocess.CalledProcessError as e:
+            (IMG_DIR / image_id).unlink(missing_ok=True)
             raise HTTPException(500, "OCR hiba: " + (e.stderr or "ismeretlen")[:300])
         except subprocess.TimeoutExpired:
+            (IMG_DIR / image_id).unlink(missing_ok=True)
             raise HTTPException(504, "Az OCR túl sokáig tartott.")
-    return {"text": out.stdout}
+    return {"text": out.stdout, "image_id": image_id}
 
 
 def _receipt_result(receipt_id: int, parsed: dict) -> dict:
@@ -159,7 +179,12 @@ def create_receipt(body: ReceiptIn):
                 status_code=409,
                 content={"detail": "Ez a blokk már szerepel (ugyanaz a dátum és összeg).", "receipt_id": dup["id"]},
             )
-        receipt_id = db.add_receipt(conn, parsed, raw_text=body.text)
+        image_file = None
+        if body.image_id:
+            if not (_image_path(body.image_id)).exists():
+                raise HTTPException(400, "A kép már nem elérhető, töltsd fel újra.")
+            image_file = body.image_id
+        receipt_id = db.add_receipt(conn, parsed, raw_text=body.text, image_file=image_file)
     finally:
         conn.close()
     return _receipt_result(receipt_id, parsed)
@@ -356,15 +381,47 @@ def receipts():
         conn.close()
 
 
+@app.get("/api/receipts/{receipt_id}")
+def receipt_detail(receipt_id: int):
+    """A blokk tételei: név, mennyiség, egységár, összeg. Ebből szerkeszthető a raktár."""
+    conn = db.connect()
+    try:
+        data = db.get_receipt(conn, receipt_id)
+        if data is None:
+            raise HTTPException(404, "Nincs ilyen blokk.")
+        return data
+    finally:
+        conn.close()
+
+
+@app.get("/api/receipts/{receipt_id}/image")
+def receipt_image(receipt_id: int):
+    """A blokk eredeti fotója, ha van."""
+    conn = db.connect()
+    try:
+        name = db.get_receipt_image(conn, receipt_id)
+    finally:
+        conn.close()
+    if not name:
+        raise HTTPException(404, "Ehhez a blokkhoz nincs eredeti kép.")
+    path = _image_path(name)
+    if not path.exists():
+        raise HTTPException(404, "Az eredeti kép hiányzik a tárolóból.")
+    return FileResponse(path)
+
+
 @app.delete("/api/receipts/{receipt_id}")
 def remove_receipt(receipt_id: int):
     conn = db.connect()
     try:
+        name = db.get_receipt_image(conn, receipt_id)
         if not db.delete_receipt(conn, receipt_id):
             raise HTTPException(404, "Nincs ilyen blokk.")
-        return {"ok": True}
     finally:
         conn.close()
+    if name and IMG_NAME_RE.match(name):
+        (IMG_DIR / name).unlink(missing_ok=True)
+    return {"ok": True}
 
 
 class ProductIn(BaseModel):

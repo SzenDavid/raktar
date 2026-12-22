@@ -175,6 +175,7 @@
     content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--gc);
     box-shadow: 0 0 10px var(--gc);
   }
+  button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
   .icon-btn { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
   .icon-btn:hover { color: var(--text); }
   .exp { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -302,6 +303,18 @@
       <button id="submitPaste">Feldolgozás</button>
       <button id="savePreview" style="display:none">Mentés az előnézet szerint</button>
     </div>
+  </div>
+</div>
+
+<div id="rcpt" class="modal">
+  <div class="sheet">
+    <button class="xbtn" id="rClose" aria-label="Bezárás">✕</button>
+    <h2 id="rTitle"></h2>
+    <div class="actions" style="justify-content:flex-start;margin-top:0">
+      <button class="ghost small" id="rTabLines">Tételek</button>
+      <button class="ghost small" id="rTabImg">Eredeti kép</button>
+    </div>
+    <div id="rBody" style="margin-top:8px"></div>
   </div>
 </div>
 
@@ -505,6 +518,72 @@ function cardHtml(p) {
     </div>`;
 }
 
+// Blokk részletei: a tételek szerkeszthetők (a készlet és az árelőzmény követi), és az eredeti kép
+let rTab = 'lines';
+
+async function openReceipt(id, tab) {
+  window._rid = id;
+  rTab = tab || 'lines';
+  let r;
+  try {
+    r = await api(`api/receipts/${id}`);
+  } catch (err) {
+    return alert(err.message);
+  }
+  $('rTitle').textContent = `${r.receipt_date || '?'} · ${fmt(r.total)}`;
+  $('rTabLines').classList.toggle('on', rTab === 'lines');
+  $('rTabImg').classList.toggle('on', rTab === 'img');
+  if (rTab === 'img') {
+    $('rBody').innerHTML = r.has_image
+      ? `<img src="api/receipts/${r.id}/image" alt="Eredeti blokk" style="width:100%;border-radius:12px;border:1px solid var(--line)">`
+      : '<div class="muted">Ehhez a blokkhoz nincs eredeti kép (a régebbi, kézzel beillesztett blokkoknál nincs).</div>';
+  } else {
+    const rows = r.purchases.map(l => `
+      <div class="item">
+        <span style="flex:1;min-width:120px">${escapeHtml(l.name)}</span>
+        <label class="muted">db/kg <input type="number" step="0.001" min="0.001" value="${l.qty}" data-f="qty" style="width:80px"></label>
+        <label class="muted">egységár <input type="number" step="1" min="0" value="${Math.round(l.unit_price)}" data-f="unit_price" style="width:90px"></label>
+        <span class="muted">${fmt(l.total)}</span>
+        <span class="buttons" style="display:flex;gap:6px">
+          <button class="ghost small" data-ract="save" data-id="${l.id}">Mentés</button>
+          <button class="ghost small" data-ract="prod" data-pid="${l.product_id}">Termék</button>
+          <button class="danger small" data-ract="del" data-id="${l.id}">Töröl</button>
+        </span>
+      </div>`).join('');
+    $('rBody').innerHTML = rows || '<div class="muted">Nincs tétel.</div>';
+  }
+}
+
+$('rTabLines').onclick = () => openReceipt(window._rid, 'lines');
+$('rTabImg').onclick = () => openReceipt(window._rid, 'img');
+$('rClose').onclick = () => $('rcpt').classList.remove('open');
+
+$('rBody').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ract]');
+  if (!b) return;
+  const rid = window._rid;
+  const act = b.dataset.ract;
+  try {
+    if (act === 'prod') {
+      $('rcpt').classList.remove('open');
+      return openDetail(b.dataset.pid);
+    }
+    if (act === 'save') {
+      const row = b.closest('.item');
+      const qty = parseFloat(row.querySelector('[data-f="qty"]').value);
+      const unit_price = parseFloat(row.querySelector('[data-f="unit_price"]').value);
+      await api(`api/purchases/${b.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ qty, unit_price }) });
+    } else if (act === 'del') {
+      if (!confirm('Visszavonod ezt a tételt? A készletből levonódik a mennyisége.')) return;
+      await api(`api/purchases/${b.dataset.id}`, { method: 'DELETE' });
+    }
+    await load();
+    await openReceipt(rid, 'lines');
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
 // −1 gomb: hosszú nyomással tetszőleges mennyiség (pl. 250 g, 0,5 kg, 2) fogyasztható
 let consumeLongFired = false;
 let consumeTimer = null;
@@ -676,6 +755,8 @@ async function load() {
     <div class="item">
       <span>${r.receipt_date || '?'} · ${fmt(r.total)} · ${r.items} tétel</span>
       <button class="ghost small" data-act="reprocess" data-id="${r.id}" title="Újra feldolgozás a jelenlegi parserrel">Újra</button>
+      <button class="ghost small" data-act="rcptView" data-id="${r.id}">Tételek</button>
+      <button class="ghost small" data-act="rcptImg" data-id="${r.id}" ${r.has_image ? '' : 'disabled title="Ehhez nincs eredeti kép"'}>Kép</button>
       <button class="danger small" data-act="delReceipt" data-id="${r.id}">Törlés</button>
     </div>`).join('') || '<div class="muted">Még nincs blokk.</div>';
 }
@@ -825,6 +906,14 @@ document.addEventListener('click', async (e) => {
   if (!btn) return;
   const id = btn.dataset.id;
   const act = btn.dataset.act;
+  if (act === 'rcptView') {
+    openReceipt(id, 'lines');
+    return;
+  }
+  if (act === 'rcptImg') {
+    openReceipt(id, 'img');
+    return;
+  }
   if (act === 'top') {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
@@ -923,7 +1012,7 @@ $('openPaste').onclick = () => {
   $('savePreview').style.display = 'none';
   $('pasteText').focus();
 };
-$('cancelPaste').onclick = () => $('paste').classList.remove('open');
+$('cancelPaste').onclick = () => { pendingImageId = null; $('paste').classList.remove('open'); };
 $('closeDetail').onclick = () => $('detail').classList.remove('open');
 $('closeLocs').onclick = () => $('locs').classList.remove('open');
 $('addLoc').onclick = addLocation;
@@ -946,7 +1035,8 @@ async function submitPaste(force = false) {
   const text = $('pasteText').value;
   if (!text.trim()) return;
   try {
-    const r = await api('api/receipts', { method: 'POST', body: JSON.stringify({ text, force }) });
+    const r = await api('api/receipts', { method: 'POST', body: JSON.stringify({ text, force, image_id: pendingImageId }) });
+    pendingImageId = null;
     let html = `<div class="msg ok">Kész: ${r.items_added} tétel rögzítve${r.date ? ' (' + r.date + ')' : ''}.</div>`;
     if (r.skipped.length) html += `<div class="msg warn">Kihagyva (betét): ${r.skipped.map(escapeHtml).join(', ')}</div>`;
     r.warnings.forEach(w => html += `<div class="msg warn">${escapeHtml(w)}</div>`);
@@ -1021,7 +1111,8 @@ async function savePreview(force = false) {
     return;
   }
   try {
-    const r = await api('api/receipts', { method: 'POST', body: JSON.stringify({ text: $('pasteText').value, force, items }) });
+    const r = await api('api/receipts', { method: 'POST', body: JSON.stringify({ text: $('pasteText').value, force, items, image_id: pendingImageId }) });
+    pendingImageId = null;
     $('pasteMsg').innerHTML = `<div class="msg ok">Mentve: ${r.items_added} tétel${r.date ? ' (' + r.date + ')' : ''}.</div>`;
     $('previewBox').innerHTML = '';
     $('savePreview').style.display = 'none';
@@ -1042,6 +1133,8 @@ $('pasteText').addEventListener('paste', () => {
 });
 $('savePreview').onclick = () => savePreview(false);
 
+let pendingImageId = null;  // a feltöltött fotó azonosítója, a mentéskor a blokkhoz kerül
+
 $('ocrBtn').onclick = async () => {
   const file = $('imgFile').files[0];
   if (!file) { $('pasteMsg').innerHTML = '<div class="msg warn">Előbb válassz ki egy képet.</div>'; return; }
@@ -1053,6 +1146,7 @@ $('ocrBtn').onclick = async () => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || res.statusText);
     $('pasteText').value = data.text;
+    pendingImageId = data.image_id || null;
     $('pasteMsg').innerHTML = '<div class="msg ok">Szöveg felismerve. Ellenőrizd a sorokat, aztán kattints a Feldolgozásra.</div>';
   } catch (err) {
     $('pasteMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;

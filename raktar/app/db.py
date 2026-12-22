@@ -87,6 +87,10 @@ def connect() -> sqlite3.Connection:
         # a feldolgozott blokk eredeti szövege: később újra feldolgozható a javított parserrel
         conn.execute("ALTER TABLE receipts ADD COLUMN raw_text TEXT")
         conn.commit()
+    if "image_file" not in rcpt_cols:
+        # a blokk eredeti fotójának fájlneve (a DATA_DIR/receipt_images mappában)
+        conn.execute("ALTER TABLE receipts ADD COLUMN image_file TEXT")
+        conn.commit()
     loc_cols = {r[1] for r in conn.execute("PRAGMA table_info(locations)")}
     if "shelf_days" not in loc_cols:
         # a hely eltarthatósága napokban; az alap helyekre tipikus értékek
@@ -160,11 +164,12 @@ def _apply_expiry(conn, product_id: int, prev, purchase_date: str) -> None:
     conn.execute("UPDATE products SET expires_on = ? WHERE id = ?", (final, product_id))
 
 
-def add_receipt(conn, parsed: dict, raw_text: str | None = None, commit: bool = True) -> int:
+def add_receipt(conn, parsed: dict, raw_text: str | None = None, commit: bool = True,
+                image_file: str | None = None) -> int:
     today = date.today().isoformat()
     cur = conn.execute(
-        "INSERT INTO receipts (receipt_date, total, basket_discount, raw_text) VALUES (?, ?, ?, ?)",
-        (parsed["date"] or today, parsed["total"], parsed["basket_discounts"], raw_text),
+        "INSERT INTO receipts (receipt_date, total, basket_discount, raw_text, image_file) VALUES (?, ?, ?, ?, ?)",
+        (parsed["date"] or today, parsed["total"], parsed["basket_discounts"], raw_text, image_file),
     )
     receipt_id = cur.lastrowid
     purchase_date = parsed["date"] or today
@@ -226,9 +231,11 @@ def reprocess_receipt(conn, receipt_id: int, parsed: dict, raw_text: str) -> int
     """A blokk újra feldolgozása: a régi tételek visszavonása és az új beolvasás
     egy tranzakcióban. Így nem marad félig feldolgozott állapot, és nincs duplikáció."""
     try:
+        # a képnevet a törlés előtt kell kiolvasni, különben elvész
+        image = get_receipt_image(conn, receipt_id)
         if not delete_receipt(conn, receipt_id, commit=False):
             raise ValueError("Nincs ilyen blokk.")
-        new_id = add_receipt(conn, parsed, raw_text=raw_text, commit=False)
+        new_id = add_receipt(conn, parsed, raw_text=raw_text, commit=False, image_file=image)
         conn.commit()
         return new_id
     except Exception:
@@ -241,10 +248,32 @@ def get_receipt_text(conn, receipt_id: int) -> str | None:
     return row["raw_text"] if row else None
 
 
+def get_receipt(conn, receipt_id: int):
+    """A blokk fejléce és a tételei (a termék nevével), a részletes nézethez."""
+    head = conn.execute(
+        "SELECT id, receipt_date, total, image_file IS NOT NULL AS has_image FROM receipts WHERE id = ?",
+        (receipt_id,),
+    ).fetchone()
+    if head is None:
+        return None
+    lines = [dict(r) for r in conn.execute(
+        "SELECT p.id, p.product_id, pr.name, p.qty, p.unit, p.unit_price, p.total"
+        " FROM purchases p JOIN products pr ON pr.id = p.product_id"
+        " WHERE p.receipt_id = ? ORDER BY p.id",
+        (receipt_id,),
+    ).fetchall()]
+    return {**dict(head), "purchases": lines}
+
+
+def get_receipt_image(conn, receipt_id: int) -> str | None:
+    row = conn.execute("SELECT image_file FROM receipts WHERE id = ?", (receipt_id,)).fetchone()
+    return row["image_file"] if row else None
+
+
 def list_receipts(conn):
     return [dict(r) for r in conn.execute(
         "SELECT r.id, r.receipt_date, r.total, COUNT(p.id) AS items,"
-        " r.raw_text IS NOT NULL AS has_text"
+        " r.raw_text IS NOT NULL AS has_text, r.image_file IS NOT NULL AS has_image"
         " FROM receipts r LEFT JOIN purchases p ON p.receipt_id = r.id"
         " GROUP BY r.id ORDER BY r.receipt_date DESC, r.id DESC LIMIT 50"
     ).fetchall()]
