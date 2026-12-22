@@ -531,6 +531,7 @@ async function openReceipt(id, tab) {
     return alert(err.message);
   }
   $('rTitle').textContent = `${r.receipt_date || '?'} · ${fmt(r.total)}`;
+  $('rcpt').classList.add('open');
   $('rTabLines').classList.toggle('on', rTab === 'lines');
   $('rTabImg').classList.toggle('on', rTab === 'img');
   if (rTab === 'img') {
