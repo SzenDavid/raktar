@@ -391,12 +391,12 @@
   <div class="sheet">
     <button class="xbtn" data-close aria-label="Bezárás">✕</button>
     <h2>Mentés és visszaállítás</h2>
-    <p class="muted">A mentés az egész adatbázis (termékek, blokkok, helyek, aliasok). Visszaállításkor a jelenlegi adatok előbb külön fájlba mentődnek.</p>
+    <p class="muted">A mentés ZIP fájl: az egész adatbázis (termékek, blokkok, helyek, aliasok) és a blokkok eredeti fotói. Visszaállításkor a jelenlegi adatok előbb külön fájlba mentődnek, a képek pedig hozzáadódnak a meglévőkhöz. A régi .db mentés is visszaállítható.</p>
     <div class="actions" style="justify-content:flex-start;margin-top:4px">
       <button id="backupBtn">Mentés letöltése</button>
     </div>
     <h2 class="section">Visszaállítás mentésből</h2>
-    <input type="file" id="restoreFile" accept=".db,application/octet-stream">
+    <input type="file" id="restoreFile" accept=".zip,.db,application/zip,application/octet-stream">
     <div class="actions" style="justify-content:flex-start">
       <button class="danger" id="restoreBtn">Visszaállítás</button>
     </div>
@@ -1352,7 +1352,8 @@ $('restoreBtn').onclick = async () => {
     const res = await fetch('api/restore', { method: 'POST', body: form });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || res.statusText);
-    $('maintMsg').innerHTML = '<div class="msg ok">Visszaállítva.</div>';
+    const imgs = data.images ? ` Képek: ${data.images} db.` : '';
+    $('maintMsg').innerHTML = `<div class="msg ok">Visszaállítva.${imgs}</div>`;
     await load();
   } catch (err) {
     $('maintMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;

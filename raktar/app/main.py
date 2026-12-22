@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import tempfile
 import urllib.error
 import uuid
 import urllib.request
+import zipfile
 from datetime import date, datetime
 from pathlib import Path
 
@@ -24,7 +26,7 @@ from parser import normalize_key, parse_receipt
 
 STATIC = Path(__file__).parent / "static"
 OPTIONS_FILE = Path(os.environ.get("OPTIONS_FILE", "/data/options.json"))
-MAX_RESTORE_BYTES = 100 * 1024 * 1024
+MAX_RESTORE_BYTES = 300 * 1024 * 1024  # adatbázis + képek
 app = FastAPI(title="Raktár")
 
 
@@ -318,38 +320,68 @@ def shopping_to_ha():
 
 @app.get("/api/backup")
 def backup():
-    """Az adatbázis teljes másolata letöltésre (SQLite biztonságos mentéssel)."""
+    """Teljes mentés ZIP-ben: az adatbázis (raktar.db) és a blokkok eredeti képei (receipt_images/)."""
     conn = db.connect()
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
-    tmp.close()
+    tmp_db = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+    tmp_db.close()
+    tmp_zip = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
+    tmp_zip.close()
     try:
-        dst = sqlite3.connect(tmp.name)
+        dst = sqlite3.connect(tmp_db.name)
         try:
             conn.backup(dst)
         finally:
             dst.close()
     finally:
         conn.close()
-    name = f"raktar-mentes-{datetime.now():%Y%m%d-%H%M}.db"
+    try:
+        with zipfile.ZipFile(tmp_zip.name, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.write(tmp_db.name, arcname="raktar.db")
+            if IMG_DIR.exists():
+                for img in sorted(IMG_DIR.iterdir()):
+                    if IMG_NAME_RE.match(img.name):
+                        zf.write(img, arcname=f"receipt_images/{img.name}")
+    finally:
+        os.unlink(tmp_db.name)
+    name = f"raktar-mentes-{datetime.now():%Y%m%d-%H%M}.zip"
     return FileResponse(
-        tmp.name, filename=name, media_type="application/octet-stream",
-        background=BackgroundTask(os.unlink, tmp.name),
+        tmp_zip.name, filename=name, media_type="application/zip",
+        background=BackgroundTask(os.unlink, tmp_zip.name),
     )
 
 
 @app.post("/api/restore")
 async def restore(file: UploadFile = File(...)):
-    """Mentésből visszaállítás. Előbb ellenőrzi a fájlt, a jelenlegi adatbázist pedig
-    külön fájlba menti, így a visszaállítás sem törli véglegesen az aktuális adatokat."""
+    """Mentésből visszaállítás (ZIP, vagy a régi .db). Előbb ellenőrzi a fájlt, a jelenlegi
+    adatbázist külön fájlba menti, így a visszaállítás sem törli véglegesen az aktuális adatokat.
+    A képek hozzáadódnak a meglévőkhöz, nem írják felül más blokk képét."""
     data = await file.read()
     if not data:
         raise HTTPException(400, "Üres fájl.")
     if len(data) > MAX_RESTORE_BYTES:
         raise HTTPException(413, "A mentés túl nagy.")
+
+    images: dict[str, bytes] = {}
+    if data[:4] == b"PK\x03\x04":
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "Ez nem egy érvényes Raktár-mentés.")
+        if "raktar.db" not in zf.namelist():
+            raise HTTPException(400, "A mentésben nincs adatbázis (raktar.db).")
+        db_bytes = zf.read("raktar.db")
+        for entry in zf.namelist():
+            if entry.startswith("receipt_images/"):
+                name = entry.split("/", 1)[1]
+                if IMG_NAME_RE.match(name):  # csak biztonságos, ismert nevű képek
+                    images[name] = zf.read(entry)
+    else:
+        db_bytes = data
+
     db_path = db.DB_PATH
     db_path.parent.mkdir(parents=True, exist_ok=True)
     staged = db_path.parent / "restore-staging.db"
-    staged.write_bytes(data)
+    staged.write_bytes(db_bytes)
     try:
         check = sqlite3.connect(staged)
         try:
@@ -369,7 +401,11 @@ async def restore(file: UploadFile = File(...)):
     finally:
         if staged.exists():
             staged.unlink()
-    return {"ok": True}
+
+    IMG_DIR.mkdir(parents=True, exist_ok=True)
+    for name, content in images.items():
+        (IMG_DIR / name).write_bytes(content)
+    return {"ok": True, "images": len(images)}
 
 
 @app.get("/api/receipts")
