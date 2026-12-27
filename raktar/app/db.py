@@ -87,6 +87,11 @@ def connect() -> sqlite3.Connection:
         # a feldolgozott blokk eredeti szövege: később újra feldolgozható a javított parserrel
         conn.execute("ALTER TABLE receipts ADD COLUMN raw_text TEXT")
         conn.commit()
+    prod_cols = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
+    if "icon" not in prod_cols:
+        # kézzel megadott emodzsi; üres = automatikus felismerés a névből
+        conn.execute("ALTER TABLE products ADD COLUMN icon TEXT")
+        conn.commit()
     if "image_file" not in rcpt_cols:
         # a blokk eredeti fotójának fájlneve (a DATA_DIR/receipt_images mappában)
         conn.execute("ALTER TABLE receipts ADD COLUMN image_file TEXT")
@@ -332,10 +337,12 @@ def consume(conn, product_id: int, amount: float) -> float:
 
 
 def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None, min_stock=None,
-                   expires_on=_UNSET) -> None:
+                   expires_on=_UNSET, icon=_UNSET) -> None:
     """Név, egység, készlet, megjegyzés és minimum készlet javítása. A kulcs (a blokkokból jövő név)
     nem változik, így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
     fields, values = [], []
+    if icon is not _UNSET:
+        fields.append("icon = ?"); values.append(icon)
     if name is not None:
         fields.append("name = ?"); values.append(name)
     if unit is not None:

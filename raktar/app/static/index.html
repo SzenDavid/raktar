@@ -176,6 +176,8 @@
     box-shadow: 0 0 10px var(--gc);
   }
   button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+  .emo { font-size: 26px; line-height: 1; }
+  .emo-sm { font-size: 18px; margin-right: 6px; }
   .icon-btn { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
   .icon-btn:hover { color: var(--text); }
   .exp { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -486,6 +488,47 @@ function areaSpark(values, color) {
 }
 
 const MINUS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>';
+// Termék-emodzsik: a névből felismerve. "=" jel = csak teljes szóra illeszkedik (pl. "bor", hogy a "borsó" ne).
+const ICON_RULES = [
+  [['krumpli', 'burgonya'], '🥔'], [['paprika'], '🫑'], [['hagyma'], '🧅'], [['fokhagyma'], '🧄'],
+  [['tojas'], '🥚'], [['sajt', 'cheddar', 'mozzarella', 'trappista', 'edami'], '🧀'],
+  [['tej', 'joghurt', 'tejfol', 'kefir'], '🥛'], [['vaj'], '🧈'], [['tejszin'], '🥛'],
+  [['kenyer', 'zsemle', 'kifli', 'pekaru', 'bagett', 'toast'], '🍞'],
+  [['alma'], '🍎'], [['banan'], '🍌'], [['narancs'], '🍊'], [['citrom'], '🍋'], [['szolo'], '🍇'],
+  [['eper'], '🍓'], [['dinnye'], '🍉'], [['korte'], '🍐'], [['barack'], '🍑'], [['cseresznye', 'meggy'], '🍒'],
+  [['uborka'], '🥒'], [['sargarepa', 'repa'], '🥕'], [['paradicsom'], '🍅'], [['kukorica'], '🌽'],
+  [['brokkoli'], '🥦'], [['salata', 'jegesalata'], '🥬'], [['gomba'], '🍄'], [['avokado'], '🥑'],
+  [['csirke', 'szarnyas', 'pulyka'], '🍗'], [['husz', 'hus', 'sertes', 'marha', 'bifsztek'], '🥩'],
+  [['bacon', 'szalonna'], '🥓'], [['parizer', 'kolbasz', 'szalami', 'virsli'], '🌭'], [['sonka'], '🍖'],
+  [['hal', 'lazac', 'tonhal', 'pisztrang'], '🐟'], [['rizs'], '🍚'], [['teszta', 'spagetti', 'penne', 'fusilli'], '🍝'],
+  [['liszt'], '🌾'], [['cukor'], '🍬'], [['=so'], '🧂'], [['kave'], '☕'], [['=tea'], '🍵'],
+  [['viz'], '💧'], [['=bor'], '🍷'], [['uditő', 'udito', 'kola', 'limonade'], '🥤'],
+  [['csoki', 'csokolad'], '🍫'], [['keksz', 'suteme'], '🍪'], [['fagyi', 'fagylalt'], '🍦'],
+  [['mez'], '🍯'], [['szappan'], '🧼'], [['papirtorlo', 'wc', 'papir'], '🧻'], [['fogkrem'], '🪥'],
+  [['mososzer', 'mosogato'], '🧺'],
+];
+const LOC_ICON = { 'Spájz': '🥫', 'Hűtő': '🧊', 'Mélyhűtő': '❄️' };
+
+function normName(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+// a termék ikonja: kézi, különben a névből felismert, különben a hely szerinti
+function productIcon(p) {
+  if (p && p.icon) return p.icon;
+  const n = normName(p && p.name);
+  const tokens = n.split(/[^a-z0-9]+/).filter(Boolean);
+  for (const [kws, emo] of ICON_RULES) {
+    if (kws.some(k => (k.startsWith('=') ? tokens.includes(k.slice(1)) : n.includes(k)))) return emo;
+  }
+  return null;
+}
+
+function iconHtml(p) {
+  const e = productIcon(p) || (p && LOC_ICON[p.location_name]);
+  return e ? `<span class="emo">${e}</span>` : CART_SVG;
+}
+
 const CART_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/></svg>`;
 const PIN_SVG = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>`;
 
@@ -495,7 +538,7 @@ function cardHtml(p) {
     <div class="tile ${p.alert ? 'alert' : ''} ${p.stock > 0 ? '' : 'no-stock'}" style="--c:${c}" data-id="${p.id}" data-act="detail">
       ${areaSpark(p.history, c)}
       <div class="tile-top">
-        <div class="ring" style="color:${c}">${CART_SVG}</div>
+        <div class="ring" style="color:${c}">${iconHtml(p)}</div>
         <div class="tile-main">
           <div class="tile-title">${escapeHtml(p.name)}</div>
           <div class="tile-stats">
@@ -822,6 +865,7 @@ async function openDetail(id) {
       <div><label>Készlet</label><input id="eStock" type="number" step="0.001" min="0" value="${p.stock}"></div>
       <div><label>Minimum (bevásárlólista)</label><input id="eMin" type="number" step="0.001" min="0" value="${p.min_stock || 0}"></div>
       <div><label>Legkorábbi lejárat</label><input id="eExp" type="date" value="${p.expires_on || ''}"></div>
+      <div><label>Ikon (üresen: automatikus)</label><input id="eIcon" maxlength="8" value="${escapeHtml(p.icon || '')}" placeholder="pl. 🥔"></div>
     </div>
     <div class="actions"><button data-act="saveProduct" data-id="${p.id}">Termék mentése</button></div>
 
@@ -976,6 +1020,7 @@ document.addEventListener('click', async (e) => {
       note: $('eNote').value,
       min_stock: parseFloat($('eMin').value) || 0,
       expires_on: $('eExp').value || '',
+      icon: $('eIcon').value.trim(),
     }) }), id);
   } else if (act === 'consumeCustom') {
     const p = products.find(x => String(x.id) === String(id));
@@ -1172,7 +1217,7 @@ async function openShopping() {
   window._shopList = list;
   $('shopList').innerHTML = list.map(s => `
     <div class="item">
-      <span>${escapeHtml(s.name)}</span>
+      <span><span class="emo-sm">${productIcon(s) || '📦'}</span>${escapeHtml(s.name)}</span>
       <span class="muted">készlet ${fmtQty(s.stock, s.unit)} / min ${fmtQty(s.min_stock, s.unit)}</span>
       <b>+${fmtQty(s.need, s.unit)}</b>
     </div>`).join('') || '<div class="muted">Minden termék a minimum felett van.</div>';

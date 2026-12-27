@@ -467,6 +467,7 @@ class ProductIn(BaseModel):
     note: str | None = None  # a blokk rövid nevének magyarázata, üres szöveg törli
     min_stock: float | None = None  # 0 = nincs minimum, nem kerül a bevásárlólistára
     expires_on: str | None = None  # ISO dátum; üres szöveg törli, ha nincs megadva, nem változik
+    icon: str | None = None  # kézi emodzsi; üres szöveg visszaállítja az automatikus felismerést
 
 
 class LocationPatchIn(BaseModel):
@@ -501,6 +502,9 @@ def edit_product(product_id: int, body: ProductIn):
                 expires = date.fromisoformat(body.expires_on).isoformat()
             except ValueError:
                 raise HTTPException(400, "A lejárati dátum formátuma: ÉÉÉÉ-HH-NN.")
+    icon_val = db._UNSET
+    if body.icon is not None:
+        icon_val = body.icon.strip()[:16] or None
     conn = db.connect()
     try:
         if not db.get_product(conn, product_id):
@@ -512,6 +516,7 @@ def edit_product(product_id: int, body: ProductIn):
             note=body.note.strip() if body.note is not None else None,
             min_stock=body.min_stock,
             expires_on=expires,
+            icon=icon_val,
         )
         return {"ok": True}
     finally:
