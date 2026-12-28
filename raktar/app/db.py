@@ -323,6 +323,7 @@ def list_products(conn, alert_pct: float = 5.0):
             "days_left": days_left,
             "location_id": p["location_id"],
             "location": p["location_name"],
+            "icon": p["icon"],
         })
     return products
 

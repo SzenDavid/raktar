@@ -524,8 +524,13 @@ function productIcon(p) {
   return null;
 }
 
+// a hely-alapikon a helynév normalizált alakjával: így az ékezetes eltérés sem számít
+const LOC_ICON_BY_KEY = {};
+for (const [name, emo] of Object.entries(LOC_ICON)) LOC_ICON_BY_KEY[normName(name)] = emo;
+
 function iconHtml(p) {
-  const e = productIcon(p) || (p && LOC_ICON[p.location_name]);
+  const locEmo = p ? LOC_ICON_BY_KEY[normName(p.location)] : null;
+  const e = productIcon(p) || locEmo;
   return e ? `<span class="emo">${e}</span>` : CART_SVG;
 }
 
