@@ -178,6 +178,11 @@
   button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
   .emo { font-size: 26px; line-height: 1; }
   .emo-sm { font-size: 18px; margin-right: 6px; }
+  .outbox { margin-top: 14px; }
+  .outbox > summary { list-style: none; cursor: pointer; }
+  .outbox > summary::-webkit-details-marker { display: none; }
+  .outbox[open] > summary { color: var(--text); }
+  .outbox > summary small { color: var(--muted); font-weight: 400; }
   .icon-btn { width: 40px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
   .icon-btn:hover { color: var(--text); }
   .exp { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -770,11 +775,18 @@ function render() {
     return a.name.localeCompare(b.name, 'hu');
   };
 
+  // az elfogyott termékek külön, összecsukható részbe kerülnek a lista végére
+  const inList = list.filter(p => p.stock > 0);
+  const outList = list.filter(p => !(p.stock > 0)).sort(sorter);
+  const outHtml = outList.length
+    ? `<details class="outbox"><summary class="group">▸ Elfogyott <small>${outList.length} tétel</small></summary><div class="grid">${outList.map(cardHtml).join('')}</div></details>`
+    : '';
+
   let html = '';
   if (locFilter === 'all') {
     // csoportosítás helyenként (a helyek sorrendjében), a hely nélküliek a végén
-    const groups = locations.map(l => ({ id: l.id, title: l.name, items: list.filter(p => String(p.location_id) === String(l.id)) }));
-    groups.push({ id: null, title: 'Nincs hely', items: list.filter(p => p.location_id == null) });
+    const groups = locations.map(l => ({ id: l.id, title: l.name, items: inList.filter(p => String(p.location_id) === String(l.id)) }));
+    groups.push({ id: null, title: 'Nincs hely', items: inList.filter(p => p.location_id == null) });
     groups.forEach(g => {
       if (!g.items.length) return;
       g.items.sort(sorter);
@@ -782,9 +794,10 @@ function render() {
       html += `<div class="grid">${g.items.map(cardHtml).join('')}</div>`;
     });
   } else {
-    list.sort(sorter);
-    html = `<div class="grid">${list.map(cardHtml).join('')}</div>`;
+    inList.sort(sorter);
+    html = `<div class="grid">${inList.map(cardHtml).join('')}</div>`;
   }
+  html += outHtml;
   $('grid').innerHTML = html;
 
   $('empty').style.display = products.length ? 'none' : 'block';
