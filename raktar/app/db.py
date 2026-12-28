@@ -102,6 +102,19 @@ def connect() -> sqlite3.Connection:
         conn.execute("ALTER TABLE locations ADD COLUMN shelf_days INTEGER")
         conn.executemany("UPDATE locations SET shelf_days = ? WHERE name = ?", [(7, "Hűtő"), (180, "Mélyhűtő")])
         conn.commit()
+    prod_cols = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
+    if "expires_src" not in prod_cols:
+        # a lejárat forrása: 'estimate' (hely eltarthatóságából becsülve), 'photo' (fotóról), 'manual' (kézzel);
+        # a régi, ismeretlen eredetű dátum NULL marad
+        conn.execute("ALTER TABLE products ADD COLUMN expires_src TEXT")
+        # a régi becsült dátumok felismerése: lejárat = egy vásárlás dátuma + a hely eltarthatósága
+        conn.execute(
+            "UPDATE products SET expires_src = 'estimate' WHERE expires_on IS NOT NULL AND id IN ("
+            " SELECT p.id FROM products p JOIN locations l ON l.id = p.location_id"
+            " JOIN purchases pu ON pu.product_id = p.id"
+            " WHERE l.shelf_days > 0 AND p.expires_on = date(pu.purchase_date, '+' || l.shelf_days || ' days'))"
+        )
+        conn.commit()
     return conn
 
 
@@ -152,8 +165,10 @@ def resolve_product(conn, key: str):
 
 
 def _apply_expiry(conn, product_id: int, prev, purchase_date: str) -> None:
-    """Az új készlet lejárata a hely eltarthatósága alapján (ha a helyhez van beállítva).
-    Ha volt már készlet és lejárat, a korábbi (hamarabbi) dátum marad."""
+    """Becsült lejárat a hely eltarthatósága alapján (ha a helyhez van beállítva), forrás: 'estimate'.
+    Ha még van készlet és a dátum fotóról vagy kézzel jött, a becslés nem írja felül.
+    Ha van készlet és a dátum eredete ismeretlen (régi adat), szintén nem íródik felül.
+    Ha van készlet és becsült a dátum, a hamarabbi marad."""
     if prev is None or prev["location_id"] is None:
         return
     loc = conn.execute("SELECT shelf_days FROM locations WHERE id = ?", (prev["location_id"],)).fetchone()
@@ -165,8 +180,11 @@ def _apply_expiry(conn, product_id: int, prev, purchase_date: str) -> None:
         return
     new_exp = (base + timedelta(days=loc["shelf_days"])).isoformat()
     old = prev["expires_on"]
+    src = prev["expires_src"]
+    if prev["stock"] > 0 and old and src in ("photo", "manual", None):
+        return
     final = new_exp if (prev["stock"] <= 0 or not old) else min(old, new_exp)
-    conn.execute("UPDATE products SET expires_on = ? WHERE id = ?", (final, product_id))
+    conn.execute("UPDATE products SET expires_on = ?, expires_src = 'estimate' WHERE id = ?", (final, product_id))
 
 
 def add_receipt(conn, parsed: dict, raw_text: str | None = None, commit: bool = True,
@@ -195,7 +213,7 @@ def add_receipt(conn, parsed: dict, raw_text: str | None = None, commit: bool = 
             (receipt_id, product_id, it["qty"], it["unit"], it["unit_price"], it["net"], purchase_date),
         )
         prev = conn.execute(
-            "SELECT stock, expires_on, location_id FROM products WHERE id = ?", (product_id,)
+            "SELECT stock, expires_on, expires_src, location_id FROM products WHERE id = ?", (product_id,)
         ).fetchone()
         conn.execute("UPDATE products SET stock = stock + ? WHERE id = ?", (it["qty"], product_id))
         _apply_expiry(conn, product_id, prev, purchase_date)
@@ -324,6 +342,7 @@ def list_products(conn, alert_pct: float = 5.0):
             "location_id": p["location_id"],
             "location": p["location_name"],
             "icon": p["icon"],
+            "expires_src": p["expires_src"],
         })
     return products
 
@@ -338,7 +357,7 @@ def consume(conn, product_id: int, amount: float) -> float:
 
 
 def update_product(conn, product_id: int, name=None, unit=None, stock=None, note=None, min_stock=None,
-                   expires_on=_UNSET, icon=_UNSET) -> None:
+                   expires_on=_UNSET, icon=_UNSET, expires_src: str | None = None) -> None:
     """Név, egység, készlet, megjegyzés és minimum készlet javítása. A kulcs (a blokkokból jövő név)
     nem változik, így a következő blokkok továbbra is ugyanahhoz a termékhez kerülnek."""
     fields, values = [], []
@@ -356,6 +375,8 @@ def update_product(conn, product_id: int, name=None, unit=None, stock=None, note
         fields.append("min_stock = ?"); values.append(min_stock)
     if expires_on is not _UNSET:
         fields.append("expires_on = ?"); values.append(expires_on)
+        # kézzel vagy fotóról megadott dátum; törlésnél nincs forrás
+        fields.append("expires_src = ?"); values.append((expires_src or "manual") if expires_on else None)
     if fields:
         conn.execute(f"UPDATE products SET {', '.join(fields)} WHERE id = ?", (*values, product_id))
         if name is not None:
@@ -524,7 +545,7 @@ def find_by_ean(conn, ean: str):
 
 
 def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, note,
-                     expires_on: str | None = None) -> int:
+                     expires_on: str | None = None, expires_src: str | None = None) -> int:
     """Fotóról vagy kézzel felvett készlet: nincs hozzá blokk és ár, csak a készlet nő.
     Az új termék neve kulcs lesz, a meglévő terméket a név (alias, írásjel nélküli alak) alapján keresi."""
     key = re.sub(r"\s+", " ", name.strip()).upper()
@@ -538,7 +559,7 @@ def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, n
             conn.rollback()
             raise ValueError("A termék egysége eltér (db / kg), ezért nem vehető fel ilyen mennyiségben.")
     prev = dict(conn.execute(
-        "SELECT stock, expires_on, location_id FROM products WHERE id = ?", (pid,)
+        "SELECT stock, expires_on, expires_src, location_id FROM products WHERE id = ?", (pid,)
     ).fetchone())
     conn.execute("UPDATE products SET stock = stock + ? WHERE id = ?", (qty, pid))
     if location_id is not None:
@@ -547,7 +568,8 @@ def add_stock_manual(conn, name: str, unit: str, qty: float, location_id, ean, n
     _apply_expiry(conn, pid, prev, date.today().isoformat())
     if expires_on:
         # a fotóról felismert, majd a felhasználó által megerősített dátum felülírja a becslést
-        conn.execute("UPDATE products SET expires_on = ? WHERE id = ?", (expires_on, pid))
+        conn.execute("UPDATE products SET expires_on = ?, expires_src = ? WHERE id = ?",
+                     (expires_on, expires_src or "manual", pid))
     if ean:
         conn.execute("UPDATE products SET ean = ? WHERE id = ?", (ean, pid))
     if note:

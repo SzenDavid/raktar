@@ -837,6 +837,7 @@ async function saveEdit(action, productId) {
 async function openDetail(id) {
   const p = products.find(x => String(x.id) === String(id));
   if (!p) return;
+  pendingExpSrc = null;
   let purchases = [];
   try {
     purchases = await api(`api/products/${id}/purchases`);
@@ -885,6 +886,11 @@ async function openDetail(id) {
       <div><label>Legkorábbi lejárat</label><input id="eExp" type="date" value="${p.expires_on || ''}"></div>
       <div><label>Ikon (üresen: automatikus)</label><input id="eIcon" maxlength="8" value="${escapeHtml(p.icon || '')}" placeholder="pl. 🥔"></div>
     </div>
+    <div class="row" style="margin:6px 0 4px">
+      <span class="muted" style="flex:1">${expSrcText(p)}</span>
+      <button class="small" data-act="expPhoto" data-id="${p.id}">📷 Dátum fotóról</button>
+    </div>
+    <input type="file" id="expFile" accept="image/*" capture="environment" style="display:none">
     <div class="actions"><button data-act="saveProduct" data-id="${p.id}">Termék mentése</button></div>
 
     <h2 class="section">Fogyasztás</h2>
@@ -1027,19 +1033,52 @@ document.addEventListener('click', async (e) => {
     } catch (err) {
       $('editMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
     }
+  } else if (act === 'expPhoto') {
+    // csak a lejárati dátumot olvassa le a képről; a mentésig nem íródik a termékbe
+    const inp = $('expFile');
+    inp.value = '';
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append('file', f);
+      $('editMsg').innerHTML = '<div class="muted">Dátum felismerése…</div>';
+      try {
+        const res = await fetch('api/date/scan', { method: 'POST', body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || res.statusText);
+        if (!data.expires_on) {
+          $('editMsg').innerHTML = '<div class="msg warn">Nem találtam lejárati dátumot a képen. Közelebbről fotózd, vagy írd be kézzel.</div>';
+          return;
+        }
+        $('eExp').value = data.expires_on;
+        pendingExpSrc = 'photo';
+        $('editMsg').innerHTML = `<div class="msg ok">Felismert dátum: ${escapeHtml(data.expires_on)}. Ellenőrizd, majd mentsd a terméket.</div>`;
+      } catch (err) {
+        $('editMsg').innerHTML = `<div class="msg err">${escapeHtml(err.message)}</div>`;
+      }
+    };
+    inp.click();
   } else if (act === 'saveLocation') {
     const val = $('eLoc').value;
     await saveEdit(() => api(`api/products/${id}/location`, { method: 'PUT', body: JSON.stringify({ location_id: val ? Number(val) : null }) }), id);
   } else if (act === 'saveProduct') {
-    await saveEdit(() => api(`api/products/${id}`, { method: 'PATCH', body: JSON.stringify({
+    const cur = products.find(x => String(x.id) === String(id));
+    const body = {
       name: $('eName').value,
       unit: $('eUnit').value,
       stock: parseFloat($('eStock').value),
       note: $('eNote').value,
       min_stock: parseFloat($('eMin').value) || 0,
-      expires_on: $('eExp').value || '',
       icon: $('eIcon').value.trim(),
-    }) }), id);
+    };
+    // a lejárat csak akkor módosul, ha a felhasználó ténylegesen átírta (a becslés nem íródik felül)
+    const newExp = $('eExp').value || '';
+    if (newExp !== (cur && cur.expires_on || '')) {
+      body.expires_on = newExp;
+      body.expires_src = pendingExpSrc || 'manual';
+    }
+    await saveEdit(() => api(`api/products/${id}`, { method: 'PATCH', body: JSON.stringify(body) }), id);
   } else if (act === 'consumeCustom') {
     const p = products.find(x => String(x.id) === String(id));
     const amount = parseQty($('cAmount').value, p.unit);
@@ -1288,6 +1327,16 @@ const SOURCE_LABEL = {
   ocr: 'A csomagolás szövegéből olvasva. A nevet mindenképp ellenőrizd.',
 };
 
+// a lejárati dátum forrása: becsült (hely eltarthatósága), fotóról olvasott, vagy kézzel megadott
+const EXP_SRC_LABEL = { estimate: 'becsült', photo: 'fotó', manual: 'kézi' };
+let pendingExpSrc = null;  // a termék-űrlapon fotóról beolvasott dátum forrása, mentésig
+
+function expSrcText(p) {
+  if (!p.expires_on) return 'Nincs lejárati dátum.';
+  const text = { estimate: 'becsült (a hely eltarthatóságából)', photo: 'fotóról felismerve', manual: 'kézzel megadva' };
+  return `Forrás: ${text[p.expires_src] || 'ismeretlen (régi adat)'}`;
+}
+
 function openPhoto() {
   $('photoFile').value = '';
   $('photoMsg').innerHTML = '';
@@ -1319,6 +1368,7 @@ $('photoScan').onclick = async () => {
     $('pQty').value = '1';
     $('pNote').value = data.quantity ? `csomagolás: ${data.quantity}` : '';
     $('pExp').value = data.expires_on || '';
+    window._pExpSug = data.expires_on || null;  // a fotóról javasolt dátum, hogy a forrás fotó maradjon
     if (data.product_id) $('pLoc').value = '';
     let info = SOURCE_LABEL[data.source] || '';
     if (data.product_id) info += ' Már van ilyen termék, a készlet nő.';
@@ -1341,6 +1391,7 @@ $('pSave').onclick = async () => {
       location_id: $('pLoc').value ? Number($('pLoc').value) : null,
       ean: window._pEan, note: $('pNote').value,
       expires_on: $('pExp').value || null,
+      expires_src: ($('pExp').value && $('pExp').value === window._pExpSug) ? 'photo' : 'manual',
     }) });
     $('photoMsg').innerHTML = `<div class="msg ok">Felvéve: ${escapeHtml(name)}.</div>`;
     window._pEan = null;
@@ -1377,7 +1428,9 @@ function expChip(p) {
   if (p.days_left == null || p.stock <= 0) return '';
   const cls = p.days_left < 0 ? 'late' : p.days_left <= 7 ? 'soon' : '';
   const text = p.days_left < 0 ? 'lejárt' : p.days_left === 0 ? 'ma jár le' : `lejár: ${p.expires_on}`;
-  return `<span class="exp ${cls}">⏳ ${text}</span>`;
+  const src = EXP_SRC_LABEL[p.expires_src];
+  const title = p.expires_src === 'estimate' ? 'A hely eltarthatósága alapján becsült dátum' : '';
+  return `<span class="exp ${cls}" title="${title}">⏳ ${text}${src ? ` · ${src}` : ''}</span>`;
 }
 
 async function openStats() {

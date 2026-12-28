@@ -467,6 +467,7 @@ class ProductIn(BaseModel):
     note: str | None = None  # a blokk rövid nevének magyarázata, üres szöveg törli
     min_stock: float | None = None  # 0 = nincs minimum, nem kerül a bevásárlólistára
     expires_on: str | None = None  # ISO dátum; üres szöveg törli, ha nincs megadva, nem változik
+    expires_src: str | None = None  # 'photo' ha fotóról olvasták le, egyébként kézi
     icon: str | None = None  # kézi emodzsi; üres szöveg visszaállítja az automatikus felismerést
 
 
@@ -517,6 +518,7 @@ def edit_product(product_id: int, body: ProductIn):
             min_stock=body.min_stock,
             expires_on=expires,
             icon=icon_val,
+            expires_src="photo" if body.expires_src == "photo" else "manual",
         )
         return {"ok": True}
     finally:
@@ -659,6 +661,23 @@ class ManualIn(BaseModel):
     ean: str | None = None
     note: str | None = None
     expires_on: str | None = None  # ISO dátum, a felismert vagy kézzel javított lejárat
+    expires_src: str | None = None  # 'photo' ha a dátumot fotóról olvasták le és nem javították, egyébként kézi
+
+
+@app.post("/api/date/scan")
+async def date_scan(file: UploadFile = File(...)):
+    """Csak a lejárati dátum leolvasása a fotóról (vonalkódot nem keres, adatbázisba nem ír).
+    A felhasználó a termék-űrlapon ellenőrzi, és mentéskor kerül be."""
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Üres fájl.")
+    if len(data) > 15 * 1024 * 1024:
+        raise HTTPException(413, "A kép túl nagy.")
+    try:
+        exp = scan.ocr_expiry(data)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise HTTPException(500, "A kép szövegének felismerése nem sikerült.")
+    return {"expires_on": exp}
 
 
 @app.post("/api/photo/scan")
@@ -724,7 +743,8 @@ def stock_manual(body: ManualIn):
     conn = db.connect()
     try:
         pid = db.add_stock_manual(conn, name, body.unit, body.qty, body.location_id,
-                                  body.ean, (body.note or "").strip() or None, expires_on=expires_on)
+                                  body.ean, (body.note or "").strip() or None, expires_on=expires_on,
+                                  expires_src="photo" if body.expires_src == "photo" else "manual")
         return {"ok": True, "product_id": pid}
     except ValueError as e:
         raise HTTPException(400, str(e))

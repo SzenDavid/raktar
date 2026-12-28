@@ -67,19 +67,27 @@ def lookup_off(ean: str) -> dict | None:
     return {"name": full, "quantity": (product.get("quantity") or "").strip()}
 
 
-def ocr_package(data: bytes) -> dict:
-    """A csomagolás szövegéből becsüli a nevet (az első értelmes sor) és a nettó mennyiséget."""
+def _ocr_text(data: bytes) -> str:
     with tempfile.NamedTemporaryFile(suffix=".img", delete=False) as tmp:
         tmp.write(data)
         path = tmp.name
     try:
-        out = subprocess.run(
+        return subprocess.run(
             ["tesseract", path, "stdout", "-l", "hun", "--psm", "11"],
             capture_output=True, text=True, timeout=60, check=True,
         ).stdout
     finally:
         Path(path).unlink(missing_ok=True)
-    return parse_package_text(out)
+
+
+def ocr_package(data: bytes) -> dict:
+    """A csomagolás szövegéből becsüli a nevet (az első értelmes sor) és a nettó mennyiséget."""
+    return parse_package_text(_ocr_text(data))
+
+
+def ocr_expiry(data: bytes) -> str | None:
+    """Csak a lejárati dátumot keresi a képen (vonalkódot és nevet nem), ISO formában vagy None."""
+    return parse_expiry(_ocr_text(data))
 
 
 # Dátumformátumok: 2026.12.30 / 2026. 12. 30. / 2026-12-30 / 30.12.2026 / 30/12/2026
